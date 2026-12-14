@@ -196,7 +196,9 @@ static void finish(struct gaxis *a, bool natural)
 	usleep(5000); /* the counter may still run for the last few steps */
 	/* the counter is the truth where it can be read, the run length where not */
 	moved = counted(a);
-	if (natural && moved == 0)
+	/* the counter has half-step resolution: a run that ended by itself and
+	 * counted its length (within that) is exactly the commanded length */
+	if (natural && (moved == 0 || (moved >= a->steps - 3 && moved <= a->steps + 3)))
 		moved = a->steps;
 	a->pos = clampi(a->pos + a->sign * moved, 0, a->max);
 	a->busy = false;
