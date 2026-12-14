@@ -27,6 +27,7 @@
 
 #define MAX_CLIENTS 16
 #define TICK_MS 20
+#define HEARTBEAT_MS 10000 /* idle watchers get a status line, so a gone reader is noticed */
 
 struct client {
 	int fd;
@@ -752,6 +753,7 @@ int main(int argc, char **argv)
 	const char *pidfile = "/run/motors-daemon", *drv, *e;
 	bool debug = false;
 	int lfd, c, i, rc;
+	long last_push = now_ms();
 
 	while ((c = getopt(argc, argv, "Dfhc:s:P:")) != -1) {
 		switch (c) {
@@ -809,6 +811,16 @@ int main(int argc, char **argv)
 
 		engine_status(&eng, &st);
 		timeout = st.busy ? TICK_MS : -1;
+		for (i = 0; i < MAX_CLIENTS; i++)
+			if (clients[i].fd >= 0 && clients[i].watch) {
+				long left = last_push + HEARTBEAT_MS - now_ms();
+
+				if (left < 0)
+					left = 0;
+				if (timeout < 0 || left < timeout)
+					timeout = (int)left;
+				break;
+			}
 		pfd[n].fd = lfd;
 		pfd[n].events = POLLIN;
 		map[n++] = -1;
@@ -850,7 +862,7 @@ int main(int argc, char **argv)
 				client_read(&clients[map[k]]);
 			}
 		}
-		if (engine_tick(&eng, now_ms())) {
+		if (engine_tick(&eng, now_ms()) || now_ms() - last_push >= HEARTBEAT_MS) {
 			char out[1024];
 			struct sb b;
 
@@ -859,6 +871,7 @@ int main(int argc, char **argv)
 			for (i = 0; i < MAX_CLIENTS; i++)
 				if (clients[i].fd >= 0 && clients[i].watch)
 					client_send(&clients[i], out, b.len);
+			last_push = now_ms();
 		}
 		engine_status(&eng, &st);
 		write_active_flag(st.busy);
