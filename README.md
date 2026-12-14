@@ -38,6 +38,20 @@ every lease/2.
 
 Coils are off whenever an axis is idle, on every backend.
 
+## View flip
+
+`motors view [--hflip 0|1] [--vflip 0|1]` (`{"cmd":"view","hflip":0|1,"vflip":0|1}`) tells the
+daemon the picture is mirrored. Screen-relative commands (`move`, `pan`,
+`tilt`, `continuous`, and so the web arrows and ONVIF RelativeMove /
+ContinuousMove) are reversed on a mirrored axis, so "right" on the screen
+moves the view right. `goto`, presets, `home` and `calibrate` stay
+mechanical: a preset saved before a flip still points at the same place, and
+ONVIF AbsoluteMove (degrees) is mechanical too. The state is not persisted:
+the streamer is the source of truth. At start the daemon asks raptor's rvd
+once (control socket `$RSS_RUN_DIR/rvd.sock`, `get-isp`; retried every 2 s
+for 30 s while rvd is not up) and rvd pushes `view` when a flip changes. With
+no rvd the view stays unflipped. Status reports `hflip` / `vflip`.
+
 ## Coordinates
 
 Positions are in the logical frame: +x and +y always look the same on screen.

@@ -27,6 +27,7 @@
 
 #define MAX_CLIENTS 16
 #define TICK_MS 20
+#define RVD_TRIES 15 /* every 2 s while raptor's rvd is not up yet */
 #define HEARTBEAT_MS 10000 /* idle watchers get a status line, so a gone reader is noticed */
 
 struct client {
@@ -135,25 +136,6 @@ static bool parse_pins(const char *s, int pins[4])
 	return found > 0;
 }
 
-/* The streamer's image flips mirror the picture: fold them into the axes. */
-static void apply_flips(bool inv[NAXES])
-{
-	JsonValue *root = parse_json_file("/etc/prudynt.json");
-	JsonValue *image;
-	bool f;
-
-	if (!root)
-		return;
-	image = get_object_item(root, "image");
-	if (image && image->type == JSON_OBJECT) {
-		if (jbool(image, "hflip", &f) && f)
-			inv[AX_PAN] = !inv[AX_PAN];
-		if (jbool(image, "vflip", &f) && f)
-			inv[AX_TILT] = !inv[AX_TILT];
-	}
-	free_json_value(root);
-}
-
 static void cfg_defaults(struct daemon_cfg *c)
 {
 	memset(c, 0, sizeof(*c));
@@ -223,7 +205,6 @@ static bool read_config(struct daemon_cfg *c)
 		c->inv[AX_PAN] = b;
 	if (jbool(m, "invert_y", &b))
 		c->inv[AX_TILT] = b;
-	apply_flips(c->inv);
 
 	pre = get_object_item(m, "presets");
 	if (pre && pre->type == JSON_ARRAY && get_array_size(pre) > 0) {
@@ -254,6 +235,7 @@ static const char *pick_driver(const struct daemon_cfg *c)
 }
 
 /* ---- presets (motors.presets in the config file) ---- */
+
 
 /*
  * Write the config back. A temp file beside it and a rename keeps a power
@@ -291,7 +273,6 @@ static bool config_save(JsonValue *root)
 	free(text);
 	return ok;
 }
-
 
 static JsonValue *presets_root(JsonValue **cfgroot, bool create)
 {
@@ -370,12 +351,13 @@ static void status_body(struct sb *b)
 	sb_printf(b, "\"x\":%d,\"y\":%d,\"busy\":%s,\"calibrating\":%s,\"continuous\":%s,"
 		     "\"pan_moving\":%s,\"tilt_moving\":%s,"
 		     "\"steps_pan\":%d,\"steps_tilt\":%d,\"speed_pan\":%d,\"speed_tilt\":%d,"
-		     "\"invert_x\":%s,\"invert_y\":%s,\"backend\":\"%s\",\"caps\":[%s],\"version\":\"%s\"",
+		     "\"invert_x\":%s,\"invert_y\":%s,\"hflip\":%s,\"vflip\":%s,\"backend\":\"%s\",\"caps\":[%s],\"version\":\"%s\"",
 		  st.pos[AX_PAN], st.pos[AX_TILT], st.busy ? "true" : "false",
 		  st.calibrating ? "true" : "false", st.continuous ? "true" : "false",
 		  st.moving[AX_PAN] ? "true" : "false", st.moving[AX_TILT] ? "true" : "false",
 		  st.max[AX_PAN], st.max[AX_TILT], st.speed[AX_PAN], st.speed[AX_TILT],
 		  eng.inv[AX_PAN] ? "true" : "false", eng.inv[AX_TILT] ? "true" : "false",
+		  eng.view[AX_PAN] ? "true" : "false", eng.view[AX_TILT] ? "true" : "false",
 		  be->name, motor_caps_str(be->caps, caps, sizeof(caps)), MOTORS_VERSION);
 }
 
@@ -627,6 +609,14 @@ static void handle(struct client *cl, const char *line, struct sb *b)
 			reply_err(b, "state must be day or night");
 		else
 			reply_rc(b, engine_ircut(&eng, !strcmp(st, "day")));
+	} else if (!strcmp(cmd, "view")) {
+		int hf = eng.view[AX_PAN], vf = eng.view[AX_TILT];
+
+		req_int(&r, "hflip", &hf);
+		req_int(&r, "vflip", &vf);
+		engine_set_view(&eng, hf != 0, vf != 0);
+		sb_printf(b, "{\"status\":\"ok\",\"hflip\":%s,\"vflip\":%s}\n", hf ? "true" : "false",
+			  vf ? "true" : "false");
 	} else if (!strcmp(cmd, "reload")) {
 		int rc = apply_reload();
 
@@ -640,6 +630,68 @@ static void handle(struct client *cl, const char *line, struct sb *b)
 	} else {
 		reply_err(b, "unknown command");
 	}
+}
+
+
+/*
+ * Raptor's video daemon knows the picture's flips: ask it once with the
+ * control socket's framing (2-byte big-endian length, then JSON). It also
+ * pushes {"cmd":"view",...} to this socket when a flip changes.
+ */
+static bool rvd_flip(bool *hf, bool *vf)
+{
+	const char *dir = getenv("RSS_RUN_DIR");
+	static const char req[] = "{\"cmd\":\"get-isp\"}";
+	struct sockaddr_un a;
+	unsigned char hdr[2 + sizeof(req)];
+	char body[4096];
+	struct pollfd p;
+	size_t n = 0, want = 0;
+	char *s;
+	int fd;
+	bool ok = false;
+
+	memset(&a, 0, sizeof(a));
+	a.sun_family = AF_UNIX;
+	snprintf(a.sun_path, sizeof(a.sun_path), "%s/rvd.sock", dir ? dir : "/var/run/rss");
+	fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+	if (fd < 0)
+		return false;
+	if (connect(fd, (struct sockaddr *)&a, sizeof(a)))
+		goto out;
+	hdr[0] = 0;
+	hdr[1] = sizeof(req) - 1;
+	memcpy(hdr + 2, req, sizeof(req) - 1);
+	if (write(fd, hdr, 2 + sizeof(req) - 1) != (ssize_t)(2 + sizeof(req) - 1))
+		goto out;
+	p.fd = fd;
+	p.events = POLLIN;
+	while (poll(&p, 1, 1000) > 0) {
+		ssize_t r = read(fd, body + n, sizeof(body) - 1 - n);
+
+		if (r <= 0)
+			break;
+		n += (size_t)r;
+		if (n >= 2 && !want)
+			want = 2 + (((unsigned)(unsigned char)body[0] << 8) | (unsigned char)body[1]);
+		if (want && n >= want)
+			break;
+	}
+	if (!want || n < want || want > sizeof(body) - 1)
+		goto out;
+	body[want] = 0;
+	s = strstr(body + 2, "\"hflip\":");
+	if (s) {
+		*hf = atoi(s + 8) != 0;
+		s = strstr(body + 2, "\"vflip\":");
+		if (s) {
+			*vf = atoi(s + 8) != 0;
+			ok = true;
+		}
+	}
+out:
+	close(fd);
+	return ok;
 }
 
 /* ---- sockets ---- */
@@ -791,7 +843,8 @@ int main(int argc, char **argv)
 	const char *pidfile = "/run/motors-daemon", *drv, *e;
 	bool debug = false;
 	int lfd, c, i, rc;
-	long last_push = now_ms();
+	long last_push = now_ms(), next_rvd = 0;
+	int rvd_tries = 0;
 
 	while ((c = getopt(argc, argv, "Dfhc:s:P:")) != -1) {
 		switch (c) {
@@ -849,6 +902,14 @@ int main(int argc, char **argv)
 
 		engine_status(&eng, &st);
 		timeout = st.busy ? TICK_MS : -1;
+		if (rvd_tries < RVD_TRIES) {
+			long left = next_rvd - now_ms();
+
+			if (left < 0)
+				left = 0;
+			if (timeout < 0 || left < timeout)
+				timeout = (int)left;
+		}
 		for (i = 0; i < MAX_CLIENTS; i++)
 			if (clients[i].fd >= 0 && clients[i].watch) {
 				long left = last_push + HEARTBEAT_MS - now_ms();
@@ -898,6 +959,17 @@ int main(int argc, char **argv)
 				ircut_fifo_read();
 			} else {
 				client_read(&clients[map[k]]);
+			}
+		}
+		if (rvd_tries < RVD_TRIES && now_ms() >= next_rvd) {
+			bool hf, vf;
+
+			next_rvd = now_ms() + 2000;
+			rvd_tries++;
+			if (rvd_flip(&hf, &vf)) {
+				engine_set_view(&eng, hf, vf);
+				rvd_tries = RVD_TRIES;
+				syslog(LOG_INFO, "picture flip from rvd: hflip %d vflip %d", hf, vf);
 			}
 		}
 		if (engine_tick(&eng, now_ms()) || now_ms() - last_push >= HEARTBEAT_MS) {

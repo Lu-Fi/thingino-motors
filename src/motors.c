@@ -17,6 +17,7 @@
 static const char *sock_path = MOTORS_SOCK_DEFAULT;
 static bool opt_json, opt_wait;
 static int opt_lease = 0, opt_timeout = 120;
+static int opt_hflip = -1, opt_vflip = -1;
 
 static void usage(FILE *f)
 {
@@ -35,6 +36,7 @@ static void usage(FILE *f)
 	      "  preset list [--json] | goto <n> | save <n|-1> [name [x y]] | delete <n> | order <n,n,...>\n"
 	      "  ircut day|night\n"
 	      "  reload                       re-read thingino.json\n"
+	      "  view [--hflip 0|1] [--vflip 0|1]  the picture's mirroring (screen-relative moves follow it)\n"
 	      "  watch [--json]               stream status lines\n"
 	      "  --version\n"
 	      "options: --wait (block until idle) --timeout <s>\n", f);
@@ -393,6 +395,10 @@ int main(int argc, char **argv)
 			opt_wait = true;
 		else if (!strcmp(argv[i], "--lease") && i + 1 < argc)
 			opt_lease = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "--hflip") && i + 1 < argc)
+			opt_hflip = atoi(argv[++i]) != 0;
+		else if (!strcmp(argv[i], "--vflip") && i + 1 < argc)
+			opt_vflip = atoi(argv[++i]) != 0;
 		else if (!strcmp(argv[i], "--timeout") && i + 1 < argc)
 			opt_timeout = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--version") || !strcmp(argv[i], "version")) {
@@ -456,6 +462,18 @@ int main(int argc, char **argv)
 		if (!num(pos[1], &a) || (strcmp(ax, "pan") && strcmp(ax, "tilt") && strcmp(ax, "both")))
 			return usage(stderr), 2;
 		snprintf(req, sizeof(req), "{\"cmd\":\"speed\",\"speed\":%d,\"axis\":\"%s\"}", (int)a, ax);
+	} else if (!strcmp(cmd, "view") && npos == 1) {
+		char h[24] = "", v[24] = "";
+
+		if (opt_hflip >= 0)
+			snprintf(h, sizeof(h), ",\"hflip\":%d", opt_hflip);
+		if (opt_vflip >= 0)
+			snprintf(v, sizeof(v), ",\"vflip\":%d", opt_vflip);
+		snprintf(req, sizeof(req), "{\"cmd\":\"view\"%s%s}", h, v);
+		rc = call(req, resp, sizeof(resp));
+		if (!rc)
+			printf("hflip=%d vflip=%d\n", field_true(resp, "hflip"), field_true(resp, "vflip"));
+		return rc;
 	} else if (!strcmp(cmd, "ircut") && npos == 2 &&
 		   (!strcmp(pos[1], "day") || !strcmp(pos[1], "night"))) {
 		snprintf(req, sizeof(req), "{\"cmd\":\"ircut\",\"state\":\"%s\"}", pos[1]);

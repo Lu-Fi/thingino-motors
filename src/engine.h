@@ -20,6 +20,7 @@ struct engine {
 	const struct motor_backend *be;
 	struct motor_cfg cfg;
 	bool inv[NAXES];
+	bool view[NAXES]; /* the picture is mirrored: screen-relative commands follow it */
 	int home[NAXES]; /* logical */
 	bool have_home;
 	int speed_ov[NAXES]; /* runtime `speed`, 0 = configured */
@@ -37,6 +38,7 @@ struct engine {
 /* The backend must already be open. */
 void engine_init(struct engine *e, const struct motor_backend *be,
 		 const struct motor_cfg *cfg, bool inv_x, bool inv_y);
+void engine_set_view(struct engine *e, bool hflip, bool vflip);
 void engine_set_home(struct engine *e, bool have, int x, int y);
 
 /* All return 0 or a negative errno and set e->err. Coordinates are logical. */

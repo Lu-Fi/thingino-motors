@@ -240,6 +240,42 @@ static void test_calibrate(void)
 	fb.caps |= MOTOR_CAP_HOMING;
 }
 
+static void test_view_flip(void)
+{
+	struct motor_status s;
+
+	setup(false, false);
+	engine_set_view(&e, true, false);
+	/* screen-relative: a mirrored picture reverses the pan, tilt is untouched */
+	CHECK(engine_move(&e, 100, 50, 0) == 0);
+	run(2000);
+	engine_status(&e, &s);
+	CHECK(s.pos[AX_PAN] == 400 && s.pos[AX_TILT] == 250);
+	/* absolute commands stay mechanical */
+	CHECK(engine_goto(&e, true, 700, true, 100, 0) == 0);
+	run(2000);
+	engine_status(&e, &s);
+	CHECK(s.pos[AX_PAN] == 700 && s.pos[AX_TILT] == 100);
+	CHECK(engine_home(&e) == 0);
+	run(2000);
+	engine_status(&e, &s);
+	CHECK(s.pos[AX_PAN] == 300 && s.pos[AX_TILT] == 100);
+	/* continuous follows the picture too */
+	CHECK(engine_continuous(&e, 1.0, 0, 500, clk) == 0);
+	CHECK(fa[AX_PAN].dir == -1);
+	engine_stop(&e);
+	engine_set_view(&e, false, true);
+	CHECK(engine_continuous(&e, 0, 1.0, 500, clk) == 0);
+	CHECK(fa[AX_TILT].dir == -1);
+	engine_stop(&e);
+	/* flipping both with an inverted mount composes */
+	setup(true, false);
+	engine_set_view(&e, true, false);
+	CHECK(engine_move(&e, 100, 0, 0) == 0);
+	run(1000);
+	CHECK(fa[AX_PAN].pos == 600); /* logical -100 on a mirrored mount: raw +100 */
+}
+
 static void test_status_changes(void)
 {
 	setup(false, false);
@@ -257,6 +293,7 @@ int main(void)
 	test_stop();
 	test_continuous_lease();
 	test_calibrate();
+	test_view_flip();
 	test_status_changes();
 	printf(fails ? "engine: %d FAILED\n" : "engine: all passed\n", fails);
 	return fails != 0;

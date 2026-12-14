@@ -64,6 +64,17 @@ sleep 0.2; $M goto 600 - ; sleep 1.2; kill $W
 n=$(wc -l <"$T/watch"); [ "$n" -ge 3 ] && echo "ok   watch streamed $n lines" || { echo "FAIL watch ($n)"; fails=$((fails + 1)); }
 grep -q '"busy":true' "$T/watch" && grep -q '"x":600' "$T/watch" && echo "ok   watch has moving and final" || { echo "FAIL watch content"; fails=$((fails + 1)); }
 
+# view: screen-relative moves follow the picture, absolute ones do not
+ok "$($M view)" "hflip=0 vflip=0" "view default"
+$M goto 500 100 --wait; $M pan 100 --wait; ok "$($M position)" "600,100" "pan before a flip"
+$M view --hflip 1 >/dev/null; ok "$($M view)" "hflip=1 vflip=0" "view set"
+$M status --json | grep -q '"hflip":true' && echo "ok   status reports hflip" || { echo "FAIL status hflip"; fails=$((fails + 1)); }
+$M pan 100 --wait; ok "$($M position)" "500,100" "pan with hflip goes the other way"
+$M goto 700 - --wait; ok "$($M position)" "700,100" "goto is mechanical with hflip"
+$M preset goto 0 --wait; ok "$($M position)" "300,100" "presets are mechanical with hflip"
+$M view --vflip 1 >/dev/null; $M tilt 20 --wait; ok "$($M position)" "300,80" "tilt with vflip"
+$M view --hflip 0 --vflip 0 >/dev/null
+
 # calibrate, ircut, speed, reload, errors
 $M calibrate --wait; ok "$($M position)" "300,100" "calibrate ends at home"
 $M ircut night; ok "$?" "0" "ircut"

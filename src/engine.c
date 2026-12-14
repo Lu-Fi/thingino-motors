@@ -58,6 +58,12 @@ void engine_init(struct engine *e, const struct motor_backend *be,
 	engine_status(e, &e->last);
 }
 
+void engine_set_view(struct engine *e, bool hflip, bool vflip)
+{
+	e->view[AX_PAN] = hflip;
+	e->view[AX_TILT] = vflip;
+}
+
 void engine_set_home(struct engine *e, bool have, int x, int y)
 {
 	e->have_home = have;
@@ -126,6 +132,11 @@ int engine_move(struct engine *e, int dx, int dy, int speed)
 
 	if (e->cal)
 		return fail(e, EBUSY, "calibrating");
+	/* relative moves are what the viewer sees: a mirrored picture flips them */
+	if (e->view[AX_PAN])
+		dx = -dx;
+	if (e->view[AX_TILT])
+		dy = -dy;
 	if (hx)
 		tx = logical_base(e, AX_PAN) + dx;
 	if (hy)
@@ -143,6 +154,9 @@ int engine_continuous(struct engine *e, double vx, double vy, int lease_ms,
 		return fail(e, EBUSY, "calibrating");
 	if (lease_ms <= 0)
 		lease_ms = 500;
+	for (ax = 0; ax < NAXES; ax++)
+		if (e->view[ax])
+			v[ax] = -v[ax];
 	for (ax = 0; ax < NAXES; ax++) {
 		double a = v[ax] < 0 ? -v[ax] : v[ax];
 		int dir = v[ax] > 0 ? 1 : v[ax] < 0 ? -1 : 0;
