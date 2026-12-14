@@ -77,5 +77,8 @@ grep -q 'malformed' "$T/bad" && grep -q 'unknown command' "$T/bad" && echo "ok  
 $M frobnicate 2>/dev/null; ok "$?" "2" "usage error"
 kill $DPID; wait $DPID 2>/dev/null; ok "$(ls $T/sock 2>/dev/null)" "" "socket removed on exit"
 $M status >/dev/null 2>&1; ok "$?" "3" "no daemon = exit 3"
+if grep -E "Sanitizer|runtime error" "$T/log" >/dev/null 2>&1; then
+	echo "FAIL sanitizer report:"; cat "$T/log"; fails=$((fails + 1))
+fi
 echo "e2e: $fails failed"
 exit $fails
