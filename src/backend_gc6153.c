@@ -49,6 +49,7 @@ struct gaxis {
 	unsigned last_raw;
 	int stable;
 	int chip_dir;
+	int last_code;	  /* direction of the previous run: the counter restarts when it changes */
 };
 
 static int fd = -1;
@@ -135,15 +136,10 @@ static int start(struct gaxis *a, int code, int n, int speed)
 	unsigned char dir = code == 2 ? PORT_CCW : 0;
 	unsigned w[6];
 
-	if (n <= 256) {
-		s4 = n >> 3;
-		s2 = 0;
-	} else {
-		s4 = 32;
-		s2 = n - 256;
-	}
-	if ((n & 7) > 4)
-		s4 += 8;
+	/* the chip runs 8 * s4 + s2 steps; the module's "remainder above 4 adds
+	 * 8 groups" rule overran by 64 steps on silicon, so ask for n exactly */
+	s4 = n > 256 ? 32 : n >> 3;
+	s2 = n - 8 * s4;
 	s1 = 30 * mult + 220;
 	w[0] = s1;
 	w[1] = s1 * 9 / 10;
@@ -188,15 +184,20 @@ static int counted(struct gaxis *a)
 
 	if (read_count(a, &raw))
 		return 0;
-	return clampi((int)raw - a->base, 0, a->steps);
+	return clampi((int)raw - a->base, 0, a->steps + 80);
 }
 
 /* @natural: the run ended by itself, trust the commanded count */
 static void finish(struct gaxis *a, bool natural)
 {
-	int moved = natural ? a->steps : counted(a);
+	int moved;
 
 	halt(a);
+	usleep(5000); /* the counter may still run for the last few steps */
+	/* the counter is the truth where it can be read, the run length where not */
+	moved = counted(a);
+	if (natural && moved == 0)
+		moved = a->steps;
 	a->pos = clampi(a->pos + a->sign * moved, 0, a->max);
 	a->busy = false;
 	a->last_raw = 0xffffffff;
@@ -206,7 +207,7 @@ static void finish(struct gaxis *a, bool natural)
 static int c_move(int axis, int delta, int speed)
 {
 	struct gaxis *a = &ax[axis];
-	int n = delta < 0 ? -delta : delta, ret;
+	int n = delta < 0 ? -delta : delta, ret, code = delta > 0 ? 2 : 1;
 	unsigned raw;
 
 	if (n < 10)
@@ -220,16 +221,16 @@ static int c_move(int axis, int delta, int speed)
 	a->last_raw = 0xffffffff;
 	a->stable = 0;
 	a->speed = speed;
+	/* the counter keeps counting while the direction stays and restarts when
+	 * it changes (silicon: 5068 -> 5368 for +300, then 300 for -300) */
+	a->base = !read_count(a, &raw) && a->last_code == code ? (int)raw : 0;
+	a->last_code = code;
 	/* increasing position is chip direction 2 */
-	ret = start(a, a->sign > 0 ? 2 : 1, n, speed);
+	ret = start(a, code, n, speed);
 	if (ret) {
 		halt(a);
 		return ret;
 	}
-	/* the chip restarts its counter with every run (silicon: 200 after each
-	 * 200-step run, either direction); a value well above the first few
-	 * steps means it did not, so count from there */
-	a->base = !read_count(a, &raw) && raw > 40 ? (int)raw : 0;
 	a->busy = true;
 	return 0;
 }
