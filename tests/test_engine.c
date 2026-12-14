@@ -79,7 +79,7 @@ static struct motor_backend fb = {
 };
 
 static int ir_calls, ir_present;
-static int f_ircut(int day) { ir_calls++; return 0; }
+static int f_ircut(int day) { (void)day; ir_calls++; return 0; }
 static int f_ir_present(void) { return ir_present; }
 
 static struct engine e;
