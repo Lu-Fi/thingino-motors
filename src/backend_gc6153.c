@@ -45,7 +45,7 @@ struct gaxis {
 	int sign;
 	int steps;
 	int speed;
-	int base;	  /* counter right after the run was programmed */
+	int base;	  /* counter value the run's count starts from */
 	unsigned last_raw;
 	int stable;
 	int chip_dir;
@@ -226,7 +226,10 @@ static int c_move(int axis, int delta, int speed)
 		halt(a);
 		return ret;
 	}
-	a->base = read_count(a, &raw) ? 0 : (int)raw;
+	/* the chip restarts its counter with every run (silicon: 200 after each
+	 * 200-step run, either direction); a value well above the first few
+	 * steps means it did not, so count from there */
+	a->base = !read_count(a, &raw) && raw > 40 ? (int)raw : 0;
 	a->busy = true;
 	return 0;
 }
