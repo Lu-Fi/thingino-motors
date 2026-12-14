@@ -1,6 +1,7 @@
 /* Host test of the motion engine against a fake backend. */
 #include <stdio.h>
 #include <stdlib.h>
+#include <errno.h>
 #include <string.h>
 
 #include "engine.h"
@@ -76,6 +77,10 @@ static struct motor_backend fb = {
 	.min_move = 1, .open = f_open, .close = f_close, .move = f_move, .stop = f_stop,
 	.position = f_position, .set_position = f_setpos, .busy = f_busy, .poll = f_poll,
 };
+
+static int ir_calls, ir_present;
+static int f_ircut(int day) { ir_calls++; return 0; }
+static int f_ir_present(void) { return ir_present; }
 
 static struct engine e;
 
@@ -284,6 +289,36 @@ static void test_status_changes(void)
 	CHECK(engine_tick(&e, clk + 40));
 }
 
+static void test_ircut_caps(void)
+{
+	const char *msg;
+
+	setup(false, false);
+	/* no ircut op: no cap, and the command is refused clearly */
+	CHECK(!(engine_caps(&e) & MOTOR_CAP_IRCUT));
+	CHECK(engine_ircut(&e, 1) == -ENOTSUP);
+	msg = e.err;
+	CHECK(msg && strstr(msg, "not supported by this backend"));
+	/* an op the camera has no path for (vendor without a node) */
+	fb.ircut = f_ircut;
+	fb.caps |= MOTOR_CAP_IRCUT;
+	fb.ircut_present = f_ir_present;
+	ir_present = 0;
+	ir_calls = 0;
+	CHECK(!(engine_caps(&e) & MOTOR_CAP_IRCUT));
+	CHECK(engine_ircut(&e, 0) == -ENOTSUP && ir_calls == 0);
+	/* the node appears */
+	ir_present = 1;
+	CHECK(engine_caps(&e) & MOTOR_CAP_IRCUT);
+	CHECK(engine_ircut(&e, 0) == 0 && ir_calls == 1);
+	/* own registers (no presence hook) */
+	fb.ircut_present = NULL;
+	CHECK(engine_caps(&e) & MOTOR_CAP_IRCUT);
+	CHECK(engine_caps(&e) & MOTOR_CAP_SPEED);
+	fb.ircut = NULL;
+	fb.caps &= ~MOTOR_CAP_IRCUT;
+}
+
 int main(void)
 {
 	test_goto_and_clamp();
@@ -295,6 +330,7 @@ int main(void)
 	test_calibrate();
 	test_view_flip();
 	test_status_changes();
+	test_ircut_caps();
 	printf(fails ? "engine: %d FAILED\n" : "engine: all passed\n", fails);
 	return fails != 0;
 }

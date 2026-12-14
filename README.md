@@ -20,7 +20,7 @@ motors home                         go to the home position (preset 0)
 motors calibrate                    drive into the end stop, then home
 motors speed <steps/s> [pan|tilt]
 motors preset list [--json] | goto <n> | save <n|-1> [name [x y]] | delete <n> | order <n,n,...>
-motors ircut day|night
+motors ircut day|night          only where `caps` lists ircut (vendor: when a *_ir_cut node exists; gc6153)
 motors reload                       re-read thingino.json (speeds, inversion, home)
 motors watch [--json]               stream status lines
 motors --version

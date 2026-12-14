@@ -261,10 +261,19 @@ int engine_set_speed(struct engine *e, int axis, int speed)
 	return 0;
 }
 
+unsigned engine_caps(const struct engine *e)
+{
+	unsigned caps = e->be->caps;
+
+	if (!e->be->ircut || (e->be->ircut_present && !e->be->ircut_present()))
+		caps &= ~MOTOR_CAP_IRCUT;
+	return caps;
+}
+
 int engine_ircut(struct engine *e, int day)
 {
-	if (!e->be->ircut)
-		return fail(e, ENOTSUP, "backend has no IR-cut");
+	if (!(engine_caps(e) & MOTOR_CAP_IRCUT))
+		return fail(e, ENOTSUP, "ircut not supported by this backend");
 	return e->be->ircut(day) ? fail(e, EIO, "ir-cut drive failed") : 0;
 }
 

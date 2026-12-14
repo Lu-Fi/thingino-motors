@@ -78,6 +78,7 @@ $M view --hflip 0 --vflip 0 >/dev/null
 # calibrate, ircut, speed, reload, errors
 $M calibrate --wait; ok "$($M position)" "300,100" "calibrate ends at home"
 $M ircut night; ok "$?" "0" "ircut"
+$M status --json | grep -q '"caps":\[[^]]*"ircut"' && echo "ok   caps list ircut" || { echo "FAIL caps ircut"; fails=$((fails + 1)); }
 $M speed 100 pan; $M status --json | grep -q '"speed_pan":100' && echo "ok   speed" || { echo "FAIL speed"; fails=$((fails + 1)); }
 $M speed 99999 2>/dev/null; ok "$?" "1" "speed out of range"
 sed -i 's/"steps_pan": *1000/"steps_pan": 1200/' "$T/thingino.json"; $M reload >/dev/null; $M status --json | grep -q '"steps_pan":1200' && echo "ok   reload" || { echo "FAIL reload"; fails=$((fails + 1)); }

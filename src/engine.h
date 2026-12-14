@@ -52,6 +52,8 @@ int engine_home(struct engine *e);
 int engine_calibrate(struct engine *e, long now);
 int engine_set_speed(struct engine *e, int axis, int speed); /* axis -1 = both */
 int engine_ircut(struct engine *e, int day);
+/* the backend caps, with IRCUT only when an IR-cut path exists */
+unsigned engine_caps(const struct engine *e);
 
 /* Returns true when the status changed since the previous call. */
 bool engine_tick(struct engine *e, long now);

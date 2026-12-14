@@ -358,7 +358,7 @@ static void status_body(struct sb *b)
 		  st.max[AX_PAN], st.max[AX_TILT], st.speed[AX_PAN], st.speed[AX_TILT],
 		  eng.inv[AX_PAN] ? "true" : "false", eng.inv[AX_TILT] ? "true" : "false",
 		  eng.view[AX_PAN] ? "true" : "false", eng.view[AX_TILT] ? "true" : "false",
-		  be->name, motor_caps_str(be->caps, caps, sizeof(caps)), MOTORS_VERSION);
+		  be->name, motor_caps_str(engine_caps(&eng), caps, sizeof(caps)), MOTORS_VERSION);
 }
 
 static void reply_status(struct sb *b)
@@ -782,7 +782,7 @@ static void ircut_fifo_open(void)
 {
 	struct stat st;
 
-	if (!(be->caps & MOTOR_CAP_IRCUT) || !strcmp(be->name, "vendor"))
+	if (!(engine_caps(&eng) & MOTOR_CAP_IRCUT) || !strcmp(be->name, "vendor"))
 		return;
 	snprintf(ir_fifo_path, sizeof(ir_fifo_path), "/dev/%s_ir_cut", be->name);
 	if (stat(ir_fifo_path, &st) == 0 && !S_ISFIFO(st.st_mode))

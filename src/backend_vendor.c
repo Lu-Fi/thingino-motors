@@ -261,12 +261,25 @@ static void v_poll(void)
 	flush();
 }
 
-static int v_ircut(int day)
+static const char *const ir_nodes[] = { "/dev/gc6153_ir_cut", "/dev/tmi8152_ir_cut", "/dev/ms32007_ir_cut" };
+
+/* Only motor drivers that carry the IR-cut expose a node; on other cameras it is plain GPIOs. */
+static int v_ircut_present(void)
 {
-	static const char *const nodes[] = { "/dev/gc6153_ir_cut", "/dev/tmi8152_ir_cut", "/dev/ms32007_ir_cut" };
 	size_t i;
 
-	for (i = 0; i < sizeof(nodes) / sizeof(nodes[0]); i++) {
+	for (i = 0; i < sizeof(ir_nodes) / sizeof(ir_nodes[0]); i++)
+		if (access(ir_nodes[i], W_OK) == 0)
+			return 1;
+	return 0;
+}
+
+static int v_ircut(int day)
+{
+	const char *const *nodes = ir_nodes;
+	size_t i;
+
+	for (i = 0; i < sizeof(ir_nodes) / sizeof(ir_nodes[0]); i++) {
 		int f = open(nodes[i], O_WRONLY);
 		int r;
 
@@ -292,4 +305,5 @@ const struct motor_backend backend_vendor = {
 	.busy = v_busy,
 	.poll = v_poll,
 	.ircut = v_ircut,
+	.ircut_present = v_ircut_present,
 };
