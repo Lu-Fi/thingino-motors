@@ -1,131 +1,103 @@
+# thingino-motors
 
-## Load kernel module before use
-ingenic-motor is a command line tool to be able to send commands to the motor.ko camera module. By default this module is not loaded and so it is necessary to enter the following commands:
+Pan/tilt control for thingino cameras: `motors-daemon` owns the hardware and
+the motion logic, `motors` is the command line client. Everything is in
+steps; `motors status --json` reports the range (`steps_pan`, `steps_tilt`),
+so UIs and ONVIF can scale to it.
 
-```
-modprobe motor hmaxstep=2540 vmaxstep=720 hst1=52 hst2=53 hst3=57 hst4=51 vst1=59 vst2=61 vst3=62 vst4=63
-```
-
-To automate this process during boot, add the line `motor hmaxstep=2540 vmaxstep=720 hst1=52 hst2=53 hst3=57 hst4=51 vst1=59 vst2=61 vst3=62 vst4=63` to `/etc/modules`.
-
-## Module Configuration
-
-- `hstX`: Horizontal motor phase GPIO pins.
-- `vstX`: Vertical motor phase GPIO pins.
-- `hmaxstep` and `vmaxstep`: Specify the maximum number of steps your hardware can handle.
-Note that the maximum steps for the horizontal and vertical motors are passed as arguments when inserting the `motor` module.
-
-### Examples for Wyze Pan Cam v3
-
-1) connect to the camera via ssh
-```
-ssh root@ip.of.your.camera
-```
-2) load the kernel module:
-
-check if the motor module is loaded:
-```
-lsmod
-```
-if any of them are on the list then unload them first:
-```
-rmmod motor
-```
-load the modules with parameters (you may need to experiment with the hmaxstep and vmaxstep values for your specific camera):
+## Command line
 
 ```
-insmod /path/to/motor.ko hmaxstep=2130 vmaxstep=1600
+motors status [--json]              position, busy, range, backend
+motors position                     x,y
+motors busy                         1 while moving, else 0
+motors goto <x|-> <y|->             absolute; '-' keeps that axis
+motors move <dx> <dy>               relative
+motors pan <dx> | tilt <dy>
+motors continuous <dx> <dy> [--lease ms]
+motors stop
+motors home                         go to the home position (preset 0)
+motors calibrate                    drive into the end stop, then home
+motors speed <steps/s> [pan|tilt]
+motors preset list [--json] | goto <n> | save <n|-1> [name [x y]] | delete <n> | order <n,n,...>
+motors ircut day|night
+motors reload                       re-read thingino.json (speeds, inversion, home)
+motors watch [--json]               stream status lines
+motors --version
 ```
 
-3) testing
+Moves return at once; `--wait` blocks until the motors are idle
+(`--timeout <s>`, default 120). Exit status: 0 ok, 1 refused or failed, 2
+usage, 3 daemon not running.
 
-By passing the -S command line argument, the current status and x,y parameters will be returned:
-```
-ingenic-motor -S
-```
-it will look like this:
-```
-Max X Steps 2130.
-Max Y Steps 1600.
-Status Move: 0.
-X Steps 1065.
-Y Steps 800.
-Speed 900.
-```
-Note: Seems like `900` is the maximum speed of the kernel module, hence why it can't be set further than that value.
+`continuous` moves toward the end of travel of each axis. |value| up to 1 is
+a fraction of the axis speed limit, above that steps/s. It stops at `motors
+stop`, at the end of travel, or when the lease (default 500 ms) runs out
+without a renewal: a client holds the move by repeating the command about
+every lease/2.
 
-### Command line options
-```
-Usage : ingenic-motor
-         -d Direction step.
-         -s Speed step (default 900).
-         -x X position/step (default 0).
-         -y Y position/step (default 0).
-         -r two-phase homing (daemon-side), then return to center.
-         -j return json string xpos,ypos,status,speed.
-         -i return json string for all camera parameters
-         -S show status
-```
+Coils are off whenever an axis is idle, on every backend.
 
-## Examples
+## Coordinates
 
-* go to mid position of X and Y (assuming max X steps 2130 and max y steps 1600):
-```
-ingenic-motor -d h -x 1065 -y 800
-```
-* go to position of begining of X and Y
-```
-ingenic-motor -d h -x 0 -y 0
-```
-* go to x 1065 and y 0
-```
-ingenic-motor -d h -x 1992 -y 0
-```
-* get camera details as json string
-```
-ingenic-motor -i
-```
-* stop the motors
-```
-ingenic-motor -d s
-```
-* reset the motors (two-phase homing: half to one side, then full to the opposite; ends centered)
-```
-ingenic-motor -r
-```
+Positions are in the logical frame: +x and +y always look the same on screen.
+`invert_x` / `invert_y` (and the streamer's image `hflip` / `vflip`) mirror
+the raw step counter into it, so presets stay valid when a camera is mounted
+upside down. The home position is the first preset, `motors.presets[0]`.
 
+## Protocol
 
-## JSON Configuration
-
-The daemon and client read an optional JSON config file at startup from the first existing path:
-- /etc/motors.json
-- ./motors.json (working directory)
-
-Configuration schema (per-axis parameters):
+One JSON object per line on the Unix socket `/dev/md` (`MOTORS_SOCK`
+overrides it), request and response:
 
 ```
-{
-  "loglevel": "INFO",            // optional: DEBUG or INFO
-  "pan": {                        // X axis
-    "max_steps": 2130,            // overrides driver-reported max (optional)
-    "home": 1065,                 // custom center position (optional)
-    "speed": 900,                 // default/maximum speed for X
-    "timeout": 10                 // seconds, used by homing waits
-  },
-  "tilt": {                       // Y axis
-    "max_steps": 1600,
-    "home": 800,
-    "speed": 900,                 // default/maximum speed for Y
-    "timeout": 10                 // seconds, used by homing waits
-  }
-}
+{"cmd":"goto","x":2025,"y":500}          -> {"ok":true}
+{"cmd":"move","x":-50,"y":0}
+{"cmd":"continuous","x":1,"y":0,"lease_ms":500}
+{"cmd":"stop"}   {"cmd":"home"}   {"cmd":"calibrate"}   {"cmd":"reload"}
+{"cmd":"speed","speed":600,"axis":"pan"}
+{"cmd":"ircut","state":"night"}
+{"cmd":"preset","op":"list|goto|save|delete|order", ...}
+{"cmd":"status"}                         -> {"ok":true,"x":..,"y":..,"busy":false,
+    "calibrating":false,"continuous":false,"pan_moving":false,"tilt_moving":false,
+    "steps_pan":..,"steps_tilt":..,"speed_pan":..,"speed_tilt":..,
+    "invert_x":false,"invert_y":false,"backend":"gc6153","caps":[..],"version":".."}
+{"cmd":"watch"}                          -> status lines on every change, and a
+                                            heartbeat every 10 s
+{"cmd":"bogus"}                          -> {"ok":false,"error":"unknown command"}
 ```
 
-Behavior:
-- If the file is missing or a field is absent, built-in defaults and driver values are used.
-- Homing uses configured max_steps and home (center) when provided; otherwise falls back to driver max and half-range center.
-- Homing timeouts use the max of the per-axis `timeout` (in seconds). If not set, defaults are 10s/15s/10s for phases 1/2/center.
-- Per-axis speed limits are enforced server-side: effective move speed is clamped to the most restrictive axis speed.
-- The client also reads the config and uses the per-axis speed to initialize its default speed. Command-line `-s` overrides the config.
+A connection that sends `"hold":true` with `continuous` owns that move: the
+daemon stops when it closes. The socket is the whole interface: a WebSocket
+bridge only has to forward lines.
 
-Example config lives well in /etc/motors.json.
+## Backends
+
+Compiled in with `make BACKENDS="gpio vendor gc6153"`; `motors.driver` in
+thingino.json picks one at run time (default: `vendor` when /dev/motor
+exists, else `gpio`).
+
+| backend | for | how |
+|---|---|---|
+| `gpio` | 4-phase steppers on kernel 7.x | GPIO character device (uAPI v2); one SCHED_FIFO thread, absolute `clock_nanosleep`, no catch-up bursts, half-step table of the vendor driver, `accel_pan`/`accel_tilt` ramp |
+| `vendor` | 3.10 / 4.4, and chip modules faking /dev/motor | the SDK ioctl ABI |
+| `gc6153` | okam QC5 and other GC6153 PTZ cameras | i2c-dev, register sequences of gtxaspec/gc6153-motor; `bus`, `addr`, `torque` keys |
+
+A backend is one file implementing `struct motor_backend` (motors.h): move,
+stop, position, set_position, busy, optional poll and ircut. The CLI,
+protocol, presets and web UI do not change for a new chip.
+
+## Config (`motors` in /etc/thingino.json)
+
+`driver`, `steps_pan`, `steps_tilt`, `speed_pan`, `speed_tilt`, `accel_pan`,
+`accel_tilt`, `invert_x`, `invert_y`, `homing`, `presets[]`, `gpio_pan`,
+`gpio_tilt` (four pins each, global numbers, bank*32+offset), `gpio_invert`,
+`gpio_switch`, `limitless`, `is_spi`, and for gc6153 `bus`, `addr`, `torque`,
+`ircut_day`, `ircut_night`. Step range, pins and driver need a daemon
+restart; `motors reload` applies speeds, inversion and the home preset.
+
+## Tests
+
+`make test` runs the engine against a fake backend and the protocol parser;
+`make sim JCT_PREFIX=... && sh tests/e2e.sh` runs the daemon and CLI end to
+end on a simulated motor.
