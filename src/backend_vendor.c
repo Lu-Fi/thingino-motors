@@ -15,6 +15,7 @@
 #include "motors.h"
 
 #define IOC_STOP 0x1
+#define IOC_RESET 0x2
 #define IOC_MOVE 0x3
 #define IOC_STATUS 0x4
 #define IOC_SPEED 0x5
@@ -29,6 +30,10 @@ struct motor_message {
 
 struct steps2 {
 	int x, y;
+};
+
+struct reset_data {
+	unsigned int x_max, y_max, x_cur, y_cur;
 };
 
 struct axis_speed {
@@ -48,6 +53,15 @@ static int fd = -1;
 static struct vaxis va[NAXES];
 static bool shared;
 static struct motor_cfg cfg;
+/*
+ * A kernel without `nolimits` (3.10) refuses a move toward a limit its own
+ * counter says is reached, so its counter has to stay true. Then a new zero
+ * is set with MOTOR_RESET, which also drives both axes to the centre before
+ * it returns, instead of a user-space offset.
+ */
+static bool anchor_mode;
+static int want[NAXES];
+static bool want_set[NAXES];
 
 static void sysfs_write(const char *path, const char *v)
 {
@@ -84,6 +98,7 @@ static int v_open(const struct motor_cfg *c)
 	}
 	sysfs_write("/sys/module/motor/parameters/debug", "0");
 	sysfs_write("/sys/module/motor/parameters/nolimits", c->limitless ? "1" : "0");
+	anchor_mode = !c->limitless || access("/sys/module/motor/parameters/nolimits", F_OK) != 0;
 	shared = c->gpio_switch >= 0;
 	if (status(&m))
 		return -EIO;
@@ -195,10 +210,30 @@ static int v_position(int axis, int *raw)
 static int v_set_position(int axis, int raw)
 {
 	struct motor_message m;
+	struct reset_data r;
 
 	if (status(&m))
 		return -EIO;
-	va[axis].offset = raw - cnt(&m, axis);
+	if (!anchor_mode) {
+		va[axis].offset = raw - cnt(&m, axis);
+		return 0;
+	}
+	/* both axes are anchored together: the second call sends it */
+	want[axis] = raw;
+	want_set[axis] = true;
+	if (!want_set[AX_PAN] || !want_set[AX_TILT])
+		return 0;
+	want_set[AX_PAN] = want_set[AX_TILT] = false;
+	r.x_max = cfg.max[AX_PAN];
+	r.y_max = cfg.max[AX_TILT];
+	r.x_cur = want[AX_PAN];
+	r.y_cur = want[AX_TILT];
+	va[AX_PAN].active = va[AX_TILT].active = false;
+	va[AX_PAN].offset = va[AX_TILT].offset = 0;
+	if (ioctl(fd, IOC_RESET, &r)) {
+		syslog(LOG_ERR, "vendor: reset: %s", strerror(errno));
+		return -errno;
+	}
 	return 0;
 }
 
