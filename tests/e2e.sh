@@ -1,0 +1,81 @@
+#!/bin/sh
+# Whole daemon + CLI on the simulated motor. Run from the repo root after `make sim`.
+set -u
+T=$(mktemp -d)
+export MOTORS_SOCK=$T/sock
+fails=0
+ok() { if [ "$1" = "$2" ]; then echo "ok   $3"; else echo "FAIL $3: got '$1' want '$2'"; fails=$((fails + 1)); fi; }
+
+cat >"$T/thingino.json" <<J
+{"motors":{"driver":"sim","steps_pan":1000,"steps_tilt":400,"speed_pan":500,"speed_tilt":500,
+ "presets":[{"id":0,"description":"Home","x":300,"y":100},{"id":2,"description":"Door, \"left\"","x":900,"y":50}]}}
+J
+./motors-daemon-sim -D -c "$T/thingino.json" -s "$T/sock" -P "$T/pid" 2>"$T/log" &
+DPID=$!
+trap 'kill $DPID 2>/dev/null; rm -rf "$T"' EXIT
+i=0; while [ ! -S "$T/sock" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+
+M=./motors
+ok "$($M position)" "500,200" "initial position is the middle"
+ok "$($M version)" "motors 2.0.0" "version"
+$M goto 700 - --wait; ok "$($M position)" "700,200" "goto x only"
+$M goto 100.0 50 --wait; ok "$($M position)" "100,50" "goto accepts decimals"
+$M pan 50 --wait; $M tilt -20 --wait; ok "$($M position)" "150,30" "pan/tilt relative"
+$M move 5000 5000 --wait; ok "$($M position)" "1000,400" "limits respected"
+$M home --wait; ok "$($M position)" "300,100" "home = preset 0"
+ok "$($M busy)" "0" "idle"
+$M goto 0 0 >/dev/null; sleep 0.3
+ok "$($M busy)" "1" "busy while moving"
+$M stop; sleep 0.1; ok "$($M busy)" "0" "stop"
+$M status --json | grep -q '"backend":"sim"' && echo "ok   status json" || { echo "FAIL status json"; fails=$((fails + 1)); }
+$M status --json | grep -q '"steps_pan":1000' && echo "ok   status range" || { echo "FAIL status range"; fails=$((fails + 1)); }
+
+ok "$($M preset list)" '0,300,100,Home
+2,900,50,Door, "left"' "preset list"
+$M preset goto 2 --wait; ok "$($M position)" "900,50" "preset goto"
+$M preset save -1 "Window" 10 20; ok "$($M preset list | tail -1)" "1,10,20,Window" "save into the first free slot"
+$M preset save 1 "" 11 21; ok "$($M preset list | grep '^1,')" "1,11,21,Window" "empty name keeps the old"
+$M goto 400 80 --wait; $M preset save 5 Here; ok "$($M preset list | tail -1)" "5,400,80,Here" "save at the current position"
+$M preset order 5,2 ; ok "$($M preset list | cut -d, -f1 | tr '\n' ' ')" "5 2 0 1 " "order"
+$M preset delete 1; ok "$($M preset list | cut -d, -f1 | tr '\n' ' ')" "5 2 0 " "delete"
+$M preset delete 9 2>/dev/null; ok "$?" "1" "delete unknown fails"
+$M preset order 0,2,5
+
+# continuous: lease expiry, renewal, stop
+$M home --wait
+$M continuous 1 0 --lease 400; sleep 0.25; $M continuous 1 0 --lease 400; sleep 0.25
+ok "$($M busy)" "1" "renewed lease keeps moving"
+sleep 0.7; ok "$($M busy)" "0" "dropped renewal stops within the lease"
+P=$($M position | cut -d, -f1); [ "$P" -gt 300 ] && [ "$P" -lt 1000 ] && echo "ok   lease stop mid-travel ($P)" || { echo "FAIL lease stop ($P)"; fails=$((fails + 1)); }
+$M continuous -1 0 --lease 5000; sleep 0.2; $M stop; ok "$($M busy)" "0" "stop ends continuous"
+# a hold connection that closes stops the move
+printf '{"cmd":"continuous","x":1,"y":0,"lease_ms":5000,"hold":true}\n' | { timeout 1 sh -c 'cat >/dev/null' ; } 
+python3 - "$T/sock" <<'PY'
+import socket,sys,time
+s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
+s.send(b'{"cmd":"continuous","x":1,"y":0,"lease_ms":5000,"hold":true}\n'); print(s.recv(100)); time.sleep(0.3); s.close()
+PY
+sleep 0.2; ok "$($M busy)" "0" "closing a held connection stops"
+# watch streams changes
+$M home --wait
+$M watch --json >"$T/watch" &
+W=$!
+sleep 0.2; $M goto 600 - ; sleep 1.2; kill $W
+n=$(wc -l <"$T/watch"); [ "$n" -ge 3 ] && echo "ok   watch streamed $n lines" || { echo "FAIL watch ($n)"; fails=$((fails + 1)); }
+grep -q '"busy":true' "$T/watch" && grep -q '"x":600' "$T/watch" && echo "ok   watch has moving and final" || { echo "FAIL watch content"; fails=$((fails + 1)); }
+
+# calibrate, ircut, speed, reload, errors
+$M calibrate --wait; ok "$($M position)" "300,100" "calibrate ends at home"
+$M ircut night; ok "$?" "0" "ircut"
+$M speed 100 pan; $M status --json | grep -q '"speed_pan":100' && echo "ok   speed" || { echo "FAIL speed"; fails=$((fails + 1)); }
+$M speed 99999 2>/dev/null; ok "$?" "1" "speed out of range"
+sed -i 's/"steps_pan": *1000/"steps_pan": 1200/' "$T/thingino.json"; $M reload >/dev/null; $M status --json | grep -q '"steps_pan":1200' && echo "ok   reload" || { echo "FAIL reload"; fails=$((fails + 1)); }
+printf 'not json\n{"cmd":"bogus"}\n' | python3 -c "
+import socket,sys
+s=socket.socket(socket.AF_UNIX); s.connect('$T/sock'); s.send(sys.stdin.buffer.read()); import time; time.sleep(0.2); print(s.recv(300).decode())" >"$T/bad"
+grep -q 'malformed' "$T/bad" && grep -q 'unknown command' "$T/bad" && echo "ok   protocol errors" || { echo "FAIL protocol errors"; cat "$T/bad"; fails=$((fails + 1)); }
+$M frobnicate 2>/dev/null; ok "$?" "2" "usage error"
+kill $DPID; wait $DPID 2>/dev/null; ok "$(ls $T/sock 2>/dev/null)" "" "socket removed on exit"
+$M status >/dev/null 2>&1; ok "$?" "3" "no daemon = exit 3"
+echo "e2e: $fails failed"
+exit $fails
