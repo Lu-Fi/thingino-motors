@@ -9,7 +9,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
-#include <linux/gpio.h>
+#include "gpio_uapi.h"
 #include <math.h>
 #include <pthread.h>
 #include <sched.h>
