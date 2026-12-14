@@ -35,7 +35,7 @@ DEFS := $(foreach b,$(BACKENDS),-DMOTORS_BACKEND_$(shell echo $(b) | tr a-z A-Z)
 BE_OBJS := $(foreach b,$(BACKENDS),$(SRC)/backend_$(b).o)
 DAEMON_OBJS := $(SRC)/daemon.o $(SRC)/engine.o $(SRC)/proto.o $(SRC)/backends.o $(BE_OBJS)
 
-.PHONY: all clean test sim
+.PHONY: all clean test sim FORCE
 
 all: motors motors-daemon
 
@@ -45,7 +45,11 @@ motors: $(SRC)/motors.o $(SRC)/proto.o
 motors-daemon: $(DAEMON_OBJS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LIB_DIRS) -ljct -lm -lpthread
 
-$(SRC)/%.o: $(SRC)/%.c $(wildcard $(SRC)/*.h)
+# objects are rebuilt when the backend list or the flags change
+.flags: FORCE
+	@echo '$(CC) $(CFLAGS) $(DEFS)' | cmp -s - $@ || echo '$(CC) $(CFLAGS) $(DEFS)' > $@
+
+$(SRC)/%.o: $(SRC)/%.c $(wildcard $(SRC)/*.h) .flags
 	$(CC) $(CFLAGS) $(DEFS) $(INCLUDE_DIRS) -c -o $@ $<
 
 test: tests/test_engine tests/test_proto
@@ -63,4 +67,4 @@ sim: $(SRC)/proto.c $(SRC)/engine.c $(SRC)/daemon.c $(SRC)/backends.c tests/back
 	$(CC) $(CFLAGS) -DMOTORS_BACKEND_SIM $(INCLUDE_DIRS) -I$(SRC) -o motors-daemon-sim $(filter %.c,$^) $(LIB_DIRS) -ljct -lm -lpthread $(LDFLAGS)
 
 clean:
-	rm -f $(SRC)/*.o motors motors-daemon motors-daemon-sim tests/test_engine tests/test_proto
+	rm -f .flags $(SRC)/*.o motors motors-daemon motors-daemon-sim tests/test_engine tests/test_proto
