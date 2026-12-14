@@ -255,6 +255,44 @@ static const char *pick_driver(const struct daemon_cfg *c)
 
 /* ---- presets (motors.presets in the config file) ---- */
 
+/*
+ * Write the config back. A temp file beside it and a rename keeps a power
+ * cut from leaving half a file, but a bind-mounted config (the camera's
+ * /etc/thingino.json) cannot be renamed over: then write in place.
+ */
+static bool config_save(JsonValue *root)
+{
+	char *text = json_to_string(root, 1), tmp[300];
+	size_t len;
+	bool ok = false;
+	int fd;
+
+	if (!text)
+		return false;
+	len = strlen(text);
+	snprintf(tmp, sizeof(tmp), "%s.motors.%ld", conf_path, (long)getpid());
+	fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	if (fd >= 0) {
+		ok = write(fd, text, len) == (ssize_t)len && write(fd, "\n", 1) == 1 && fsync(fd) == 0;
+		close(fd);
+		if (ok && rename(tmp, conf_path) == 0) {
+			free(text);
+			return true;
+		}
+		unlink(tmp);
+	}
+	fd = open(conf_path, O_WRONLY | O_TRUNC);
+	if (fd >= 0) {
+		ok = write(fd, text, len) == (ssize_t)len && write(fd, "\n", 1) == 1 && fsync(fd) == 0;
+		close(fd);
+	} else {
+		ok = false;
+	}
+	free(text);
+	return ok;
+}
+
+
 static JsonValue *presets_root(JsonValue **cfgroot, bool create)
 {
 	JsonValue *m, *p;
@@ -432,7 +470,7 @@ static void cmd_preset(const struct req *r, struct sb *b)
 		} else {
 			add_to_array(arr, new_preset(id, desc, x, y));
 		}
-		if (save_config(conf_path, root) < 0) {
+		if (!config_save(root)) {
 			reply_err(b, "config write failed");
 			goto out;
 		}
@@ -494,7 +532,7 @@ static void cmd_preset(const struct req *r, struct sb *b)
 		}
 		m = get_object_item(root, "motors");
 		add_to_object(m, "presets", na);
-		if (save_config(conf_path, root) < 0) {
+		if (!config_save(root)) {
 			reply_err(b, "config write failed");
 			goto out;
 		}
