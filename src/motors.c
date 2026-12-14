@@ -132,7 +132,7 @@ static int check(const char *resp)
 {
 	char msg[128];
 
-	if (field_true(resp, "ok"))
+	if (field_str(resp, "status", msg, sizeof(msg)) && !strcmp(msg, "ok"))
 		return 0;
 	if (field_str(resp, "error", msg, sizeof(msg)))
 		fprintf(stderr, "motors: %s\n", msg);

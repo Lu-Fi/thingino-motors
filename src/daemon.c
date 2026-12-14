@@ -343,14 +343,14 @@ static void status_body(struct sb *b)
 
 static void reply_status(struct sb *b)
 {
-	sb_printf(b, "{\"ok\":true,");
+	sb_printf(b, "{\"status\":\"ok\",");
 	status_body(b);
 	sb_printf(b, "}\n");
 }
 
 static void reply_err(struct sb *b, const char *msg)
 {
-	sb_printf(b, "{\"ok\":false,\"error\":");
+	sb_printf(b, "{\"status\":\"error\",\"error\":");
 	sb_str(b, msg);
 	sb_printf(b, "}\n");
 }
@@ -360,7 +360,7 @@ static void reply_rc(struct sb *b, int rc)
 	if (rc)
 		reply_err(b, eng.err ? eng.err : strerror(-rc));
 	else
-		sb_printf(b, "{\"ok\":true}\n");
+		sb_printf(b, "{\"status\":\"ok\"}\n");
 }
 
 /* ---- commands ---- */
@@ -378,7 +378,7 @@ static void cmd_preset(const struct req *r, struct sb *b)
 	req_int(r, "id", &id);
 	arr = presets_root(&root, !strcmp(op, "save"));
 	if (!strcmp(op, "list")) {
-		sb_printf(b, "{\"ok\":true,\"presets\":[");
+		sb_printf(b, "{\"status\":\"ok\",\"presets\":[");
 		n = arr ? get_array_size(arr) : 0;
 		for (i = 0; i < n; i++) {
 			if (i)
@@ -437,7 +437,7 @@ static void cmd_preset(const struct req *r, struct sb *b)
 			goto out;
 		}
 		sync_home();
-		sb_printf(b, "{\"ok\":true,\"id\":%d,\"updated\":%s}\n", id, p ? "true" : "false");
+		sb_printf(b, "{\"status\":\"ok\",\"id\":%d,\"updated\":%s}\n", id, p ? "true" : "false");
 	} else if (!strcmp(op, "delete") || !strcmp(op, "order")) {
 		JsonValue *na = create_json_value(JSON_ARRAY), *m;
 		bool found = false;
@@ -499,7 +499,7 @@ static void cmd_preset(const struct req *r, struct sb *b)
 			goto out;
 		}
 		sync_home();
-		sb_printf(b, "{\"ok\":true}\n");
+		sb_printf(b, "{\"status\":\"ok\"}\n");
 	} else {
 		reply_err(b, "unknown preset op");
 	}
@@ -549,7 +549,7 @@ static void handle(struct client *cl, const char *line, struct sb *b)
 	if (!strcmp(cmd, "status")) {
 		reply_status(b);
 	} else if (!strcmp(cmd, "version")) {
-		sb_printf(b, "{\"ok\":true,\"version\":\"%s\"}\n", MOTORS_VERSION);
+		sb_printf(b, "{\"status\":\"ok\",\"version\":\"%s\"}\n", MOTORS_VERSION);
 	} else if (!strcmp(cmd, "goto")) {
 		bool hx = req_int(&r, "x", &x), hy = req_int(&r, "y", &y);
 
@@ -661,7 +661,7 @@ static void client_read(struct client *cl)
 			return;
 	}
 	if (cl->len >= sizeof(cl->buf) - 1) {
-		const char *e = "{\"ok\":false,\"error\":\"request too long\"}\n";
+		const char *e = "{\"status\":\"error\",\"error\":\"request too long\"}\n";
 
 		client_send(cl, e, strlen(e));
 		client_close(cl);

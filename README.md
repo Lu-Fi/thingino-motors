@@ -47,24 +47,24 @@ upside down. The home position is the first preset, `motors.presets[0]`.
 
 ## Protocol
 
-One JSON object per line on the Unix socket `/dev/md` (`MOTORS_SOCK`
+One JSON object per line on the Unix socket (replies in the shape of raptor's control sockets: `{"status":"ok",...}` or `{"status":"error","error":"..."}`, newline framed instead of raptor's length prefix) `/dev/md` (`MOTORS_SOCK`
 overrides it), request and response:
 
 ```
-{"cmd":"goto","x":2025,"y":500}          -> {"ok":true}
+{"cmd":"goto","x":2025,"y":500}          -> {"status":"ok"}
 {"cmd":"move","x":-50,"y":0}
 {"cmd":"continuous","x":1,"y":0,"lease_ms":500}
 {"cmd":"stop"}   {"cmd":"home"}   {"cmd":"calibrate"}   {"cmd":"reload"}
 {"cmd":"speed","speed":600,"axis":"pan"}
 {"cmd":"ircut","state":"night"}
 {"cmd":"preset","op":"list|goto|save|delete|order", ...}
-{"cmd":"status"}                         -> {"ok":true,"x":..,"y":..,"busy":false,
+{"cmd":"status"}                         -> {"status":"ok","x":..,"y":..,"busy":false,
     "calibrating":false,"continuous":false,"pan_moving":false,"tilt_moving":false,
     "steps_pan":..,"steps_tilt":..,"speed_pan":..,"speed_tilt":..,
     "invert_x":false,"invert_y":false,"backend":"gc6153","caps":[..],"version":".."}
 {"cmd":"watch"}                          -> status lines on every change, and a
                                             heartbeat every 10 s
-{"cmd":"bogus"}                          -> {"ok":false,"error":"unknown command"}
+{"cmd":"bogus"}                          -> {"status":"error","error":"unknown command"}
 ```
 
 A connection that sends `"hold":true` with `continuous` owns that move: the
