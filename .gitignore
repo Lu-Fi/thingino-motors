@@ -80,3 +80,11 @@ buildroot-package/
 TAGS
 
 .flags
+
+# --- v2 binaries ---
+/motors
+/motors-daemon
+/motors-daemon-sim
+/tests/test_engine
+/tests/test_proto
+/tests/test_vendor
