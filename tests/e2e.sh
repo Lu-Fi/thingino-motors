@@ -56,6 +56,17 @@ s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
 s.send(b'{"cmd":"continuous","x":1,"y":0,"lease_ms":5000,"hold":true}\n'); print(s.recv(100)); time.sleep(0.3); s.close()
 PY
 sleep 0.2; ok "$($M busy)" "0" "closing a held connection stops"
+# a later goto from another client takes the axes over: closing the holder must not stop it
+python3 - "$T/sock" <<'PY'
+import socket,sys,time
+a=socket.socket(socket.AF_UNIX); a.connect(sys.argv[1])
+a.send(b'{"cmd":"continuous","x":1,"y":0,"lease_ms":5000,"hold":true}\n'); a.recv(100); time.sleep(0.2)
+b=socket.socket(socket.AF_UNIX); b.connect(sys.argv[1])
+b.send(b'{"cmd":"goto","x":0,"y":0}\n'); b.recv(100); b.close()
+time.sleep(0.1); a.close()
+PY
+sleep 0.2; ok "$($M busy)" "1" "closing an old holder keeps a later goto"
+$M stop
 # watch streams changes
 $M home --wait
 $M watch --json >"$T/watch" &
