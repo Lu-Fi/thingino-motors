@@ -120,6 +120,7 @@ that axis' speed, a move of both axes at the slower one.
 
 ## Tests
 
-`make test` runs the engine against a fake backend and the protocol parser;
+`make test` runs the engine against a fake backend, the protocol parser and
+the WebSocket frame parser;
 `make sim JCT_PREFIX=... && sh tests/e2e.sh` runs the daemon and CLI end to
 end on a simulated motor.

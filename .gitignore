@@ -88,3 +88,4 @@ TAGS
 /tests/test_engine
 /tests/test_proto
 /tests/test_vendor
+/tests/test_ws

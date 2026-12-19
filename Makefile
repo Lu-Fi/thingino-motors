@@ -52,15 +52,19 @@ motors-daemon: $(DAEMON_OBJS)
 $(SRC)/%.o: $(SRC)/%.c $(wildcard $(SRC)/*.h) .flags
 	$(CC) $(CFLAGS) $(DEFS) $(INCLUDE_DIRS) -c -o $@ $<
 
-test: tests/test_engine tests/test_proto tests/test_vendor
+test: tests/test_engine tests/test_proto tests/test_vendor tests/test_ws
 	./tests/test_engine
 	./tests/test_proto
 	./tests/test_vendor
+	./tests/test_ws
 
 tests/test_engine: tests/test_engine.c $(SRC)/engine.c
 	$(CC) -Wall -Wextra -g -O1 -I$(SRC) -o $@ $^
 
 tests/test_proto: tests/test_proto.c $(SRC)/proto.c
+	$(CC) -Wall -Wextra -g -O1 -I$(SRC) -o $@ $^
+
+tests/test_ws: tests/test_ws.c $(SRC)/ws.c $(SRC)/sha1.c
 	$(CC) -Wall -Wextra -g -O1 -I$(SRC) -o $@ $^
 
 tests/test_vendor: tests/test_vendor.c $(SRC)/backend_vendor.c $(SRC)/motors.h
@@ -71,4 +75,4 @@ sim: $(SRC)/proto.c $(SRC)/engine.c $(SRC)/daemon.c $(SRC)/backends.c tests/back
 	$(CC) $(CFLAGS) -DMOTORS_BACKEND_SIM $(INCLUDE_DIRS) -I$(SRC) -o motors-daemon-sim $(filter %.c,$^) $(LIB_DIRS) -ljct -lm -lpthread $(LDFLAGS)
 
 clean:
-	rm -f .flags $(SRC)/*.o motors motors-daemon motors-daemon-sim tests/test_engine tests/test_proto tests/test_vendor
+	rm -f .flags $(SRC)/*.o motors motors-daemon motors-daemon-sim tests/test_engine tests/test_proto tests/test_vendor tests/test_ws
