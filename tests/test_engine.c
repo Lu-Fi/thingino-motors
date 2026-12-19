@@ -319,6 +319,29 @@ static void test_ircut_caps(void)
 	fb.caps &= ~MOTOR_CAP_IRCUT;
 }
 
+/* a goto or move that leaves a continuous axis alone stops it: it has no lease any more */
+static void test_goto_ends_other_continuous(void)
+{
+	setup(false, false);
+	CHECK(engine_continuous(&e, 0, 1.0, 300, clk) == 0);
+	run(100);
+	CHECK(fa[AX_TILT].active);
+	CHECK(engine_goto(&e, true, 600, false, 0, 0) == 0);
+	run(60);
+	CHECK(!fa[AX_TILT].active); /* stopped, not running on to the end */
+	run(1500);
+	CHECK(fa[AX_TILT].pos < 300 && fa[AX_PAN].pos == 600);
+
+	setup(false, false);
+	CHECK(engine_continuous(&e, 0, -1.0, 300, clk) == 0);
+	run(100);
+	CHECK(engine_move(&e, 0, 0, 0) == 0);
+	run(60);
+	CHECK(!fa[AX_TILT].active);
+	run(1000);
+	CHECK(fa[AX_TILT].pos > 100);
+}
+
 int main(void)
 {
 	test_goto_and_clamp();
@@ -331,6 +354,7 @@ int main(void)
 	test_view_flip();
 	test_status_changes();
 	test_ircut_caps();
+	test_goto_ends_other_continuous();
 	printf(fails ? "engine: %d FAILED\n" : "engine: all passed\n", fails);
 	return fails != 0;
 }

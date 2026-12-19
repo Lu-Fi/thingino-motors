@@ -100,8 +100,15 @@ static void cont_clear(struct engine *e)
 
 static int goto_logical(struct engine *e, bool hx, int x, bool hy, int y, int speed)
 {
-	int ret = 0;
+	int ret = 0, ax;
+	bool h[NAXES] = { hx, hy };
 
+	/* a continuous axis this command does not retarget has no lease any more */
+	for (ax = 0; ax < NAXES; ax++)
+		if (e->cont[ax] && !h[ax]) {
+			e->be->stop(ax);
+			e->target[ax] = -1;
+		}
 	cont_clear(e);
 	if (hx)
 		ret = axis_goto_raw(e, AX_PAN, mirror(e, AX_PAN, clampi(x, 0, e->cfg.max[AX_PAN])), speed);
