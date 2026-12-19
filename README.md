@@ -107,7 +107,7 @@ protocol, presets and web UI do not change for a new chip.
 `accel_tilt`, `invert_x`, `invert_y`, `homing`, `presets[]`, `gpio_pan`,
 `gpio_tilt` (four pins each, global numbers, bank*32+offset), `gpio_invert`,
 `gpio_switch`, `limitless`, `is_spi`, and for gc6153 `bus`, `addr`, `torque`,
-`ircut_day`, `ircut_night`. Pins and driver need a daemon restart;
+`ircut_day`, `ircut_night`, `flip_from_config`. Pins and driver need a daemon restart;
 `motors reload` applies the step range, speeds, inversion and the home preset
 (a move that runs while the range changes is stopped).
 
@@ -118,6 +118,10 @@ MOTOR_MAX_SPEED in their motor.h; other values are ignored without an error).
 These drivers have one step timer for both axes: a move of one axis runs at
 that axis' speed, a move of both axes at the slower one.
 
+Screen-relative moves follow the picture's flips. raptor's rvd reports them;
+with `flip_from_config: true` the daemon also reads `image.hflip` /
+`image.vflip` from /etc/timps.conf or /etc/prudynt.json at start and on
+`reload`, unless rvd or a `view` command has set them.
 ## WebSocket control (optional)
 
 `make WS=1` (TLS: `WS_TLS=1`, needs mbedTLS) adds a WebSocket listener to the

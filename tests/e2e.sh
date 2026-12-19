@@ -117,6 +117,25 @@ PY
 ok "$($M preset list | wc -l)" "40" "40 presets listed"
 kill $DPID; wait $DPID 2>/dev/null; ok "$(ls $T/sock 2>/dev/null)" "" "socket removed on exit"
 $M status >/dev/null 2>&1; ok "$?" "3" "no daemon = exit 3"
+# flips from the streamer config (opt-in), a pushed view wins over a reload
+printf 'image.hflip                  = 1\nimage.vflip = 0\n' >"$T/timps.conf"
+sed -i 's/"driver": *"sim"/"driver":"sim","flip_from_config":true/' "$T/thingino.json"
+MOTORS_TIMPS_CONF=$T/timps.conf MOTORS_PRUDYNT_JSON=$T/none.json ./motors-daemon-sim -c "$T/thingino.json" -s "$T/sock" -P "$T/pid" 2>>"$T/log" &
+DPID=$!
+i=0; while [ ! -S "$T/sock" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+ok "$($M view)" "hflip=1 vflip=0" "flip from timps.conf"
+$M view --hflip 0 >/dev/null; $M reload >/dev/null
+ok "$($M view)" "hflip=0 vflip=0" "a pushed view survives a reload"
+kill $DPID; wait $DPID 2>/dev/null
+# a plain view query does not count as a push
+MOTORS_TIMPS_CONF=$T/timps.conf MOTORS_PRUDYNT_JSON=$T/none.json ./motors-daemon-sim -c "$T/thingino.json" -s "$T/sock" -P "$T/pid" 2>>"$T/log" &
+DPID=$!
+i=0; while [ ! -S "$T/sock" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+$M view >/dev/null
+printf 'image.hflip = 0\nimage.vflip = 1\nimage.hflip_extra = 1\n' >"$T/timps.conf"
+$M reload >/dev/null
+ok "$($M view)" "hflip=0 vflip=1" "a view query does not block config flips"
+kill $DPID; wait $DPID 2>/dev/null
 if grep -E "Sanitizer|runtime error" "$T/log" >/dev/null 2>&1; then
 	echo "FAIL sanitizer report:"; cat "$T/log"; fails=$((fails + 1))
 fi

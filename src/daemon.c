@@ -53,6 +53,7 @@ struct daemon_cfg {
 	bool inv[NAXES];
 	bool have_home;
 	int home[NAXES];
+	bool flip_from_config; /* picture flips from the streamer's config file */
 };
 
 static struct engine eng;
@@ -63,6 +64,7 @@ static const char *sock_path = MOTORS_SOCK_DEFAULT;
 static const char *conf_path = MOTORS_CONFIG_FILE;
 static volatile sig_atomic_t quit;
 static int ir_fifo = -1;
+static bool view_pushed; /* rvd or a view command set the flips */
 static char ir_fifo_path[64];
 
 static long now_ms(void)
@@ -214,6 +216,8 @@ static bool read_config(struct daemon_cfg *c)
 		c->inv[AX_PAN] = b;
 	if (jbool(m, "invert_y", &b))
 		c->inv[AX_TILT] = b;
+	if (jbool(m, "flip_from_config", &b))
+		c->flip_from_config = b;
 
 	pre = get_object_item(m, "presets");
 	if (pre && pre->type == JSON_ARRAY && get_array_size(pre) > 0) {
@@ -569,6 +573,68 @@ out:
 		free_json_value(root);
 }
 
+/*
+ * Picture flips where no raptor rvd answers: timps keeps them in
+ * /etc/timps.conf ("image.hflip = 1"), prudynt in /etc/prudynt.json.
+ * Opt-in (motors.flip_from_config); a flip pushed by rvd or `view` wins.
+ */
+static bool file_flip(bool *hf, bool *vf)
+{
+	/* the environment overrides are for the host tests */
+	const char *tc = getenv("MOTORS_TIMPS_CONF"), *pj = getenv("MOTORS_PRUDYNT_JSON");
+	FILE *f = fopen(tc ? tc : "/etc/timps.conf", "r");
+	char line[160];
+	int found = 0;
+	JsonValue *root, *img;
+
+	if (f) {
+		while (fgets(line, sizeof(line), f)) {
+			char *k = line, *v;
+			bool *dst;
+
+			while (*k == ' ' || *k == '\t')
+				k++;
+			if (!strncmp(k, "image.hflip", 11) && strchr(" \t=", k[11]))
+				dst = hf;
+			else if (!strncmp(k, "image.vflip", 11) && strchr(" \t=", k[11]))
+				dst = vf;
+			else
+				continue;
+			v = strchr(k, '=');
+			if (!v)
+				continue;
+			v++;
+			while (*v == ' ' || *v == '\t')
+				v++;
+			*dst = *v == '1' || !strncasecmp(v, "true", 4) || !strncasecmp(v, "yes", 3);
+			found++;
+		}
+		fclose(f);
+		if (found)
+			return true;
+	}
+	root = parse_json_file(pj ? pj : "/etc/prudynt.json");
+	if (!root)
+		return false;
+	img = get_object_item(root, "image");
+	if (img && img->type == JSON_OBJECT) {
+		found = jbool(img, "hflip", hf);
+		found |= jbool(img, "vflip", vf);
+	}
+	free_json_value(root);
+	return found;
+}
+
+static void view_from_config(const struct daemon_cfg *c)
+{
+	bool hf = false, vf = false;
+
+	if (!c->flip_from_config || view_pushed || !file_flip(&hf, &vf))
+		return;
+	engine_set_view(&eng, hf, vf);
+	syslog(LOG_INFO, "picture flip from config: hflip %d vflip %d", hf, vf);
+}
+
 static int apply_reload(void)
 {
 	struct daemon_cfg c;
@@ -585,6 +651,7 @@ static int apply_reload(void)
 		eng.inv[ax] = c.inv[ax];
 	}
 	engine_set_home(&eng, c.have_home, c.home[AX_PAN], c.home[AX_TILT]);
+	view_from_config(&c);
 	return 0;
 }
 
@@ -661,8 +728,9 @@ static void handle(struct client *cl, const char *line, struct sb *b)
 	} else if (!strcmp(cmd, "view")) {
 		int hf = eng.view[AX_PAN], vf = eng.view[AX_TILT];
 
-		req_int(&r, "hflip", &hf);
-		req_int(&r, "vflip", &vf);
+		/* only a set counts as pushed; a plain query does not */
+		if (req_int(&r, "hflip", &hf) | req_int(&r, "vflip", &vf))
+			view_pushed = true;
 		engine_set_view(&eng, hf != 0, vf != 0);
 		sb_printf(b, "{\"status\":\"ok\",\"hflip\":%s,\"vflip\":%s}\n", hf ? "true" : "false",
 			  vf ? "true" : "false");
@@ -940,6 +1008,7 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	ircut_fifo_open();
+	view_from_config(&dcfg);
 #ifdef MOTORS_WS
 	if (mws_start(conf_path, &eng, ws_take_over))
 		syslog(LOG_WARNING, "WebSocket listener not started, /dev/md still serves");
@@ -1040,6 +1109,7 @@ int main(int argc, char **argv)
 			rvd_tries++;
 			if (rvd_flip(&hf, &vf)) {
 				engine_set_view(&eng, hf, vf);
+				view_pushed = true;
 				rvd_tries = RVD_TRIES;
 				syslog(LOG_INFO, "picture flip from rvd: hflip %d vflip %d", hf, vf);
 			}
