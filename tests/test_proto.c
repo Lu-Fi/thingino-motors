@@ -52,6 +52,10 @@ int main(void)
 	sb_init(&b, out, 8);
 	sb_printf(&b, "0123456789abcdef");
 	CHECK(strlen(out) <= 7);
+	CHECK(b.over);
+	sb_init(&b, out, sizeof(out));
+	sb_printf(&b, "fits");
+	CHECK(!b.over);
 
 	printf(fails ? "proto: %d FAILED\n" : "proto: all passed\n", fails);
 	return fails != 0;

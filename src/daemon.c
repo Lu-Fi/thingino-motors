@@ -28,6 +28,7 @@
 #define MAX_CLIENTS 16
 #define TICK_MS 20
 #define RVD_TRIES 15 /* every 2 s while raptor's rvd is not up yet */
+#define REPLY_MAX 65536 /* one reply line */
 #define HEARTBEAT_MS 10000 /* idle watchers get a status line, so a gone reader is noticed */
 
 struct client {
@@ -766,13 +767,18 @@ static void client_read(struct client *cl)
 	cl->len += (size_t)n;
 	cl->buf[cl->len] = 0;
 	while ((nl = memchr(cl->buf, '\n', cl->len))) {
-		char out[2048];
+		/* a long preset list must not be cut: room for every preset id */
+		static char out[REPLY_MAX];
 		struct sb b;
 		size_t used = (size_t)(nl - cl->buf) + 1;
 
 		*nl = 0;
 		sb_init(&b, out, sizeof(out));
 		handle(cl, cl->buf, &b);
+		if (b.over) {
+			sb_init(&b, out, sizeof(out));
+			reply_err(&b, "reply too long");
+		}
 		memmove(cl->buf, cl->buf + used, cl->len - used);
 		cl->len -= used;
 		client_send(cl, out, b.len);

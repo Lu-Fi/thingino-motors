@@ -107,6 +107,14 @@ import socket,sys
 s=socket.socket(socket.AF_UNIX); s.connect('$T/sock'); s.send(sys.stdin.buffer.read()); import time; time.sleep(0.2); print(s.recv(300).decode())" >"$T/bad"
 grep -q 'malformed' "$T/bad" && grep -q 'unknown command' "$T/bad" && echo "ok   protocol errors" || { echo "FAIL protocol errors"; cat "$T/bad"; fails=$((fails + 1)); }
 $M frobnicate 2>/dev/null; ok "$?" "2" "usage error"
+# a preset list longer than 2 KiB arrives whole
+python3 - "$T/thingino.json" <<'PY'
+import json,sys
+c=json.load(open(sys.argv[1]))
+c["motors"]["presets"]=[{"id":i,"description":"Preset number %d near the garden gate" % i,"x":i*10,"y":50} for i in range(40)]
+json.dump(c,open(sys.argv[1],"w"))
+PY
+ok "$($M preset list | wc -l)" "40" "40 presets listed"
 kill $DPID; wait $DPID 2>/dev/null; ok "$(ls $T/sock 2>/dev/null)" "" "socket removed on exit"
 $M status >/dev/null 2>&1; ok "$?" "3" "no daemon = exit 3"
 if grep -E "Sanitizer|runtime error" "$T/log" >/dev/null 2>&1; then

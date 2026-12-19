@@ -163,6 +163,7 @@ void sb_init(struct sb *b, char *buf, size_t cap)
 	b->buf = buf;
 	b->cap = cap;
 	b->len = 0;
+	b->over = false;
 	if (cap)
 		buf[0] = 0;
 }
@@ -172,11 +173,15 @@ void sb_printf(struct sb *b, const char *fmt, ...)
 	va_list ap;
 	int n;
 
-	if (b->len + 1 >= b->cap)
+	if (b->len + 1 >= b->cap) {
+		b->over = true;
 		return;
+	}
 	va_start(ap, fmt);
 	n = vsnprintf(b->buf + b->len, b->cap - b->len, fmt, ap);
 	va_end(ap);
+	if (n > 0 && (size_t)n >= b->cap - b->len)
+		b->over = true;
 	if (n > 0)
 		b->len += (size_t)n < b->cap - b->len ? (size_t)n : b->cap - b->len - 1;
 }

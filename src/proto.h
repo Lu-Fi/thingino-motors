@@ -37,6 +37,7 @@ bool req_bool(const struct req *r, const char *key, bool dflt);
 struct sb {
 	char *buf;
 	size_t len, cap;
+	bool over; /* something did not fit: the text is cut */
 };
 void sb_init(struct sb *b, char *buf, size_t cap);
 void sb_printf(struct sb *b, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
