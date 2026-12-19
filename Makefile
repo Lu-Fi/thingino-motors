@@ -4,7 +4,7 @@
 #   make CROSS_COMPILE=mipsel-linux-     cross build
 #   make BACKENDS="gc6153"                build only the named backends
 #   make test                             host tests (fake backend, no libjct)
-#   make WS=1                             add the optional WebSocket control
+#   make WS=1 [WS_TLS=1]                  add the optional WebSocket control
 #                                         (motors.ws_enabled turns it on)
 #
 # BACKENDS: gpio vendor gc6153
@@ -40,11 +40,17 @@ DAEMON_OBJS := $(SRC)/daemon.o $(SRC)/engine.o $(SRC)/proto.o $(SRC)/backends.o 
 # Optional WebSocket control. Off by default: without WS=1 the daemon has no
 # WebSocket code at all.
 WS ?= 0
+WS_TLS ?= 0
 WS_SRCS :=
 WS_LIBS :=
 ifeq ($(WS),1)
 WS_SRCS += $(SRC)/motors_ws.c $(SRC)/ws.c $(SRC)/ws_token.c $(SRC)/sha1.c $(SRC)/sha256.c
 DEFS += -DMOTORS_WS
+ifeq ($(WS_TLS),1)
+WS_SRCS += $(SRC)/ws_tls.c
+DEFS += -DMOTORS_WS_TLS
+WS_LIBS += -lmbedtls -lmbedx509 -lmbedcrypto
+endif
 endif
 DAEMON_OBJS += $(WS_SRCS:.c=.o)
 

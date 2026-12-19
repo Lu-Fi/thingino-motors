@@ -13,6 +13,7 @@
 
 #include "sha1.h"
 #include "ws.h"
+#include "ws_tls.h"
 
 #define WS_GUID "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
@@ -73,6 +74,10 @@ size_t ws_base64_encode(const unsigned char *in, size_t len, char *out)
 
 static ssize_t io_write(ws_io *io, const void *buf, size_t n)
 {
+#ifdef MOTORS_WS_TLS
+	if (io->tls)
+		return ws_tls_write((ws_tls_conn *)io->tls, buf, n);
+#endif
 	return send(io->fd, buf, n, MSG_NOSIGNAL);
 }
 

@@ -120,7 +120,7 @@ that axis' speed, a move of both axes at the slower one.
 
 ## WebSocket control (optional)
 
-`make WS=1` adds a WebSocket listener to the
+`make WS=1` (TLS: `WS_TLS=1`, needs mbedTLS) adds a WebSocket listener to the
 daemon for low-latency PTZ from a browser. Without `WS=1` the daemon has no
 WebSocket code. Even when built in, it only starts with `motors.ws_enabled:
 true`. The listener and its clients run in the same poll loop as `/dev/md` and
@@ -130,11 +130,16 @@ call the engine directly; there are no threads.
 
 - Access: the per-boot token in `ws_token_file` (default /run/motors.token,
   mode 0640), or `ws_token` from the config. A browser can only send the
-  token in the query string, so keep ws:// to trusted networks.
+  token in the query string; use wss:// where the network is not trusted.
   The Origin must match the Host or be listed in `ws_origins`. At most
   `ws_max_clients` (4) clients, each limited to `ws_rate_limit` commands/s
-  (25). It listens on `ws_port` (8089, IPv4 only, `ws_bind`).
+  (25). ws:// and wss:// share `ws_port` (8089, IPv4 only, `ws_bind`).
   The WebSocket settings take effect on a daemon restart, not on `reload`.
+- TLS (WS_TLS=1): on unless `ws_tls` is false. The certificate is
+  `ws_tls_cert` + `ws_tls_key`, else /etc/ssl/certs/timps.crt or
+  /etc/ssl/certs/uhttpd.crt with the key of the same name in
+  /etc/ssl/private/. Without a usable pair the listener serves plain ws://;
+  with TLS on, /run/motors.tls exists.
 - Loopback: peers in 127.0.0.0/8 need no token while `ws_trust_loopback` is
   true (the default). Behind a reverse proxy on the camera every remote peer
   then looks local: set it false there.
@@ -152,7 +157,9 @@ call the engine directly; there are no threads.
   for 1.5 s (it is pinged every 0.5 s meanwhile), or on `stop`/vector 0.
   `joystick_sensitivity` (0.05..4, default 2) shapes the speed curve.
 - One loop serves everything: a peer that stops reading holds it for up to
-  250 ms per write before it is dropped, and a client's commands are handled 16 per round.
+  250 ms per write before it is dropped, a TLS handshake computes inside it
+  (one at a time; a new one takes the slot from one that waited for its
+  peer over 0.5 s), and a client's commands are handled 16 per round.
 
 ## Tests
 

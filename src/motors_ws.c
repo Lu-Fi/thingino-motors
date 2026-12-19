@@ -44,10 +44,17 @@
 #include "motors_ws.h"
 #include "proto.h"
 #include "ws.h"
+#ifdef MOTORS_WS_TLS
+#include "ws_tls.h"
+#endif
 #include "ws_token.h"
 
 #define WS_PATH "/ws"
 #define WS_DEFAULT_PORT 8089
+#ifdef MOTORS_WS_TLS
+#define WS_TLS_FLAG_FILE "/run/motors.tls"
+#define TLS_HS_TIMEOUT_MS 15000
+#endif
 #define HS_TIMEOUT_MS 5000
 #define PING_MS 20000
 #define LIVENESS_MS (3 * PING_MS)
@@ -90,6 +97,10 @@ struct wcl {
 	int strikes;
 	int last_x, last_y, last_moving;
 	bool backlog;  /* complete messages wait in rx for the next round */
+#ifdef MOTORS_WS_TLS
+	bool tls_more; /* mbedTLS holds decrypted bytes poll() cannot see */
+	long tls_since;
+#endif
 };
 
 static struct {
@@ -103,6 +114,11 @@ static struct {
 	int rate_limit;
 	int push_ms;
 	bool trust_loopback;
+#ifdef MOTORS_WS_TLS
+	bool tls;
+	char tls_cert[128];
+	char tls_key[128];
+#endif
 	double curve;
 } cfg;
 
@@ -111,6 +127,9 @@ static void (*take_over_cb)(void);
 static int lfd = -1;
 static struct wcl *cls[MWS_MAX_FDS - 1];
 static int nslots;
+#ifdef MOTORS_WS_TLS
+static ws_tls_ctx *tls_ctx;
+#endif
 
 /* the client whose move runs, and whether that move dies with it */
 static int owner = -1;
@@ -192,6 +211,9 @@ static void read_cfg(const char *conf)
 	cfg.rate_limit = 25; /* the UI's hold loop sends ~11/s */
 	cfg.push_ms = 150;
 	cfg.trust_loopback = true;
+#ifdef MOTORS_WS_TLS
+	cfg.tls = true;
+#endif
 	cfg.curve = VEC_CURVE_DEFAULT;
 	if (!root)
 		return;
@@ -207,6 +229,11 @@ static void read_cfg(const char *conf)
 		jint_get(m, "ws_rate_limit", &cfg.rate_limit);
 		jint_get(m, "ws_push_ms", &cfg.push_ms);
 		jbool_get(m, "ws_trust_loopback", &cfg.trust_loopback);
+#ifdef MOTORS_WS_TLS
+		jbool_get(m, "ws_tls", &cfg.tls);
+		jstr_copy(m, "ws_tls_cert", cfg.tls_cert, sizeof(cfg.tls_cert));
+		jstr_copy(m, "ws_tls_key", cfg.tls_key, sizeof(cfg.tls_key));
+#endif
 		if (jnum_get(m, "joystick_sensitivity", &d) && !isnan(d) && d >= 0.05 && d <= 4.0)
 			cfg.curve = d;
 	}
@@ -217,17 +244,86 @@ static void read_cfg(const char *conf)
 	cfg.push_ms = clampi(cfg.push_ms, 50, 5000);
 }
 
+#ifdef MOTORS_WS_TLS
+/* ---- TLS ---- */
 
+static const char *const tls_candidates[][2] = {
+	{ "/etc/ssl/certs/timps.crt", "/etc/ssl/private/timps.key" },
+	{ "/etc/ssl/certs/uhttpd.crt", "/etc/ssl/private/uhttpd.key" },
+};
+
+static bool usable_file(const char *p)
+{
+	struct stat st;
+
+	return stat(p, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0;
+}
+
+static void tls_flag(bool on)
+{
+	if (on) {
+		int fd = open(WS_TLS_FLAG_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+
+		if (fd >= 0)
+			close(fd);
+	} else {
+		unlink(WS_TLS_FLAG_FILE);
+	}
+}
+
+static void tls_init(void)
+{
+	const char *cert = NULL, *key = NULL;
+	size_t i;
+
+	tls_flag(false);
+	if (!cfg.tls)
+		return;
+	if (cfg.tls_cert[0] && cfg.tls_key[0]) {
+		cert = cfg.tls_cert;
+		key = cfg.tls_key;
+	}
+	for (i = 0; !cert && i < sizeof(tls_candidates) / sizeof(tls_candidates[0]); i++)
+		if (usable_file(tls_candidates[i][0]) && usable_file(tls_candidates[i][1])) {
+			cert = tls_candidates[i][0];
+			key = tls_candidates[i][1];
+		}
+	if (!cert) {
+		syslog(LOG_INFO, "ws: no TLS certificate, plain ws:// only");
+		return;
+	}
+	tls_ctx = ws_tls_ctx_new(cert, key);
+	if (!tls_ctx) {
+		syslog(LOG_WARNING, "ws: TLS setup failed, plain ws:// only");
+		return;
+	}
+	syslog(LOG_INFO, "ws: wss:// on the same port, certificate %s", cert);
+	tls_flag(true);
+}
+#endif
+
+#ifdef MOTORS_WS_TLS
+/* decrypted bytes waiting inside mbedTLS: read again next round */
+static bool tls_more(const struct wcl *c)
+{
+	return c->tls_more;
+}
+#else
 static bool tls_more(const struct wcl *c)
 {
 	(void)c;
 	return false;
 }
+#endif
 
 /* ---- byte I/O ---- */
 
 static ssize_t cread(struct wcl *c, void *buf, size_t n)
 {
+#ifdef MOTORS_WS_TLS
+	if (c->io.tls)
+		return ws_tls_read((ws_tls_conn *)c->io.tls, buf, n);
+#endif
 	return recv(c->io.fd, buf, n, 0);
 }
 
@@ -624,6 +720,14 @@ static void client_close(int i, const char *why)
 	}
 	if (c->st == C_OPEN)
 		syslog(LOG_INFO, "ws: client %s disconnected (%s)", c->peer, why);
+#ifdef MOTORS_WS_TLS
+	if (c->io.tls) {
+		if (c->st == C_TLS)
+			ws_tls_abort((ws_tls_conn *)c->io.tls);
+		else
+			ws_tls_close((ws_tls_conn *)c->io.tls);
+	}
+#endif
 	shutdown(c->io.fd, SHUT_RDWR);
 	close(c->io.fd);
 	free(c->hs);
@@ -799,6 +903,9 @@ static void read_frames(int i, long now)
 
 	if (c->backlog)
 		return; /* the backlog first; poll asks again */
+#ifdef MOTORS_WS_TLS
+	c->tls_more = false;
+#endif
 	do
 		r = cread(c, c->rx + c->rxlen, sizeof(c->rx) - c->rxlen);
 	while (r < 0 && errno == EINTR);
@@ -812,11 +919,32 @@ static void read_frames(int i, long now)
 		return;
 	}
 	c->rxlen += (size_t)r;
+#ifdef MOTORS_WS_TLS
+	c->tls_more = c->io.tls && ws_tls_pending((ws_tls_conn *)c->io.tls) > 0;
+#endif
 	parse_frames(i, now);
 	if (cls[i] && c->rxlen == sizeof(c->rx) && !c->backlog)
 		close_with(i, WS_CLOSE_TOO_BIG, "frame too large");
 }
 
+#ifdef MOTORS_WS_TLS
+static void tls_step(int i, long now)
+{
+	struct wcl *c = cls[i];
+	int r = ws_tls_step((ws_tls_conn *)c->io.tls, &c->events);
+
+	if (r < 0) {
+		client_close(i, "tls handshake");
+		return;
+	}
+	if (r == 0) {
+		c->st = C_HTTP;
+		c->deadline = now + HS_TIMEOUT_MS;
+		c->events = POLLIN;
+		read_http(i, now); /* the request may already sit in the TLS buffer */
+	}
+}
+#endif
 
 static void sniff(int i, long now)
 {
@@ -830,6 +958,36 @@ static void sniff(int i, long now)
 	}
 	if (r < 0)
 		return;
+#ifdef MOTORS_WS_TLS
+	if (b == 0x16 && tls_ctx) { /* a TLS ClientHello record */
+		int k;
+
+		/*
+		 * The handshake computes inside the loop: one at a time. A new
+		 * ClientHello takes the slot from one that has waited for its
+		 * peer longer than PENDING_MIN_AGE_MS, so a stalled peer cannot
+		 * hold wss:// for the whole handshake deadline.
+		 */
+		for (k = 0; k < nslots; k++)
+			if (k != i && cls[k] && cls[k]->st == C_TLS) {
+				if (now - cls[k]->tls_since < PENDING_MIN_AGE_MS) {
+					client_close(i, "another TLS handshake runs");
+					return;
+				}
+				client_close(k, "TLS handshake slot taken over");
+			}
+		c->io.tls = ws_tls_begin(tls_ctx, c->io.fd);
+		if (!c->io.tls) {
+			client_close(i, "tls setup");
+			return;
+		}
+		c->st = C_TLS;
+		c->tls_since = now;
+		c->deadline = now + TLS_HS_TIMEOUT_MS;
+		tls_step(i, now);
+		return;
+	}
+#endif
 	c->st = C_HTTP;
 	read_http(i, now);
 }
@@ -876,7 +1034,11 @@ static void accept_one(long now)
 	c->since = now;
 	c->deadline = now + HS_TIMEOUT_MS;
 	c->events = POLLIN;
+#ifdef MOTORS_WS_TLS
+	c->st = tls_ctx ? C_SNIFF : C_HTTP;
+#else
 	c->st = C_HTTP;
+#endif
 	cls[i] = c;
 }
 
@@ -921,6 +1083,9 @@ int mws_start(const char *conf, struct engine *e, void (*take_over)(void))
 		return -1;
 	}
 	ws_set_write_timeout(WRITE_BUDGET_MS);
+#ifdef MOTORS_WS_TLS
+	tls_init();
+#endif
 	syslog(LOG_INFO, "ws: listening on %s:%d/ws", cfg.bind, cfg.port);
 	return 0;
 }
@@ -935,6 +1100,13 @@ void mws_stop(void)
 	if (lfd >= 0)
 		close(lfd);
 	lfd = -1;
+#ifdef MOTORS_WS_TLS
+	if (tls_ctx) {
+		ws_tls_ctx_free(tls_ctx);
+		tls_ctx = NULL;
+		unlink(WS_TLS_FLAG_FILE);
+	}
+#endif
 }
 
 int mws_pollfds(struct pollfd *p)
@@ -975,6 +1147,11 @@ void mws_handle(const struct pollfd *p, int n, long now)
 		case C_SNIFF:
 			sniff(i, now);
 			break;
+#ifdef MOTORS_WS_TLS
+		case C_TLS:
+			tls_step(i, now);
+			break;
+#endif
 		case C_HTTP:
 			read_http(i, now);
 			break;

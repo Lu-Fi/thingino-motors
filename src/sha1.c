@@ -1,6 +1,44 @@
 /* SHA-1 (RFC 3174), only for the WebSocket handshake accept key (RFC 6455
- * 1.3), which needs no collision resistance. */
+ * 1.3), which needs no collision resistance; mbedcrypto with MOTORS_WS_TLS. */
 
+#ifdef MOTORS_WS_TLS
+
+/* TLS build: mbedcrypto is linked anyway, so reuse its SHA-1 instead of
+ * carrying a second copy (see sha1.h). 3.x dropped the _ret suffix that 2.x
+ * used for the error-returning variants; neither can fail for in-memory
+ * input, so the result is not checked. */
+#include <mbedtls/version.h>
+
+#include "sha1.h"
+
+#if MBEDTLS_VERSION_MAJOR >= 3
+#define SHA1_STARTS mbedtls_sha1_starts
+#define SHA1_UPDATE mbedtls_sha1_update
+#define SHA1_FINISH mbedtls_sha1_finish
+#else
+#define SHA1_STARTS mbedtls_sha1_starts_ret
+#define SHA1_UPDATE mbedtls_sha1_update_ret
+#define SHA1_FINISH mbedtls_sha1_finish_ret
+#endif
+
+void sha1_init(sha1_ctx *ctx)
+{
+	mbedtls_sha1_init(ctx);
+	(void)SHA1_STARTS(ctx);
+}
+
+void sha1_update(sha1_ctx *ctx, const unsigned char *data, size_t len)
+{
+	(void)SHA1_UPDATE(ctx, data, len);
+}
+
+void sha1_final(sha1_ctx *ctx, unsigned char digest[20])
+{
+	(void)SHA1_FINISH(ctx, digest);
+	mbedtls_sha1_free(ctx);
+}
+
+#else /* !MOTORS_WS_TLS */
 
 #include <string.h>
 
@@ -137,3 +175,4 @@ void sha1_final(sha1_ctx *ctx, unsigned char digest[20])
 	memset(ctx, 0, sizeof(*ctx));
 }
 
+#endif /* MOTORS_WS_TLS */
