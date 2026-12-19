@@ -576,6 +576,7 @@ static void handle(struct client *cl, const char *line, struct sb *b)
 	int x = 0, y = 0, sp = 0, rc;
 	double dx, dy;
 
+	eng.err = NULL; /* an error text belongs to this request only */
 	if (proto_parse(line, &r)) {
 		reply_err(b, "malformed request");
 		return;
@@ -594,7 +595,10 @@ static void handle(struct client *cl, const char *line, struct sb *b)
 	} else if (!strcmp(cmd, "goto")) {
 		bool hx = req_int(&r, "x", &x), hy = req_int(&r, "y", &y);
 
-		reply_rc(b, hx || hy ? took(NULL, engine_goto(&eng, hx, x, hy, y, sp)) : -EINVAL);
+		if (!hx && !hy)
+			reply_err(b, "goto needs x or y");
+		else
+			reply_rc(b, took(NULL, engine_goto(&eng, hx, x, hy, y, sp)));
 	} else if (!strcmp(cmd, "move")) {
 		req_int(&r, "x", &x);
 		req_int(&r, "y", &y);
@@ -621,7 +625,10 @@ static void handle(struct client *cl, const char *line, struct sb *b)
 		int ax = !axis || !strcmp(axis, "both") ? -1 : !strcmp(axis, "pan") ? AX_PAN
 			 : !strcmp(axis, "tilt") ? AX_TILT : -2;
 
-		reply_rc(b, ax == -2 ? -EINVAL : engine_set_speed(&eng, ax, sp));
+		if (ax == -2)
+			reply_err(b, "axis must be pan, tilt or both");
+		else
+			reply_rc(b, engine_set_speed(&eng, ax, sp));
 	} else if (!strcmp(cmd, "preset")) {
 		cmd_preset(&r, b);
 	} else if (!strcmp(cmd, "ircut")) {
