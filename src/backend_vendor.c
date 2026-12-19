@@ -237,6 +237,11 @@ static int v_set_position(int axis, int raw)
 	return 0;
 }
 
+static void v_set_range(int axis, int max)
+{
+	cfg.max[axis] = max;
+}
+
 static int v_busy(int axis)
 {
 	struct motor_message m;
@@ -306,4 +311,5 @@ const struct motor_backend backend_vendor = {
 	.poll = v_poll,
 	.ircut = v_ircut,
 	.ircut_present = v_ircut_present,
+	.set_range = v_set_range,
 };

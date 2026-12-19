@@ -40,6 +40,8 @@ void engine_init(struct engine *e, const struct motor_backend *be,
 		 const struct motor_cfg *cfg, bool inv_x, bool inv_y);
 void engine_set_view(struct engine *e, bool hflip, bool vflip);
 void engine_set_home(struct engine *e, bool have, int x, int y);
+/* new travel in steps (reload): engine and backend; a running move is stopped */
+void engine_set_range(struct engine *e, const int max[NAXES]);
 
 /* All return 0 or a negative errno and set e->err. Coordinates are logical. */
 int engine_goto(struct engine *e, bool hx, int x, bool hy, int y, int speed);

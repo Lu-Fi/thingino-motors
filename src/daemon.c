@@ -559,9 +559,10 @@ static int apply_reload(void)
 
 	if (!ok)
 		return -ENOENT;
+	if (!eng.cal)
+		engine_set_range(&eng, c.hw.max);
 	for (ax = 0; ax < NAXES; ax++) {
 		eng.cfg.speed[ax] = c.hw.speed[ax];
-		eng.cfg.max[ax] = c.hw.max[ax];
 		eng.speed_ov[ax] = 0;
 		eng.inv[ax] = c.inv[ax];
 	}

@@ -63,6 +63,7 @@ struct motor_backend {
 	void (*poll)(void); /* optional, every engine tick */
 	int (*ircut)(int day);
 	int (*ircut_present)(void); /* optional: 0 when this camera has no IR-cut path */
+	void (*set_range)(int axis, int max); /* optional: new travel, idle axes only */
 };
 
 extern const struct motor_backend backend_gpio;

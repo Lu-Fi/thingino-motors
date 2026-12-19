@@ -386,6 +386,12 @@ static void c_close(void)
 	fd = -1;
 }
 
+static void c_set_range(int axis, int max)
+{
+	ax[axis].max = max;
+	ax[axis].pos = clampi(ax[axis].pos, 0, max);
+}
+
 const struct motor_backend backend_gc6153 = {
 	.name = "gc6153",
 	.caps = MOTOR_CAP_SPEED | MOTOR_CAP_POSITION | MOTOR_CAP_IRCUT | MOTOR_CAP_HOMING,
@@ -398,5 +404,6 @@ const struct motor_backend backend_gc6153 = {
 	.set_position = c_set_position,
 	.busy = c_busy,
 	.poll = c_poll,
+	.set_range = c_set_range,
 	.ircut = c_ircut,
 };

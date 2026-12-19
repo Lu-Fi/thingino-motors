@@ -71,6 +71,23 @@ void engine_set_home(struct engine *e, bool have, int x, int y)
 	e->home[AX_TILT] = y;
 }
 
+void engine_set_range(struct engine *e, const int max[NAXES])
+{
+	int ax;
+
+	for (ax = 0; ax < NAXES; ax++) {
+		if (max[ax] <= 0 || max[ax] == e->cfg.max[ax])
+			continue;
+		if (e->be->busy(ax) > 0)
+			e->be->stop(ax);
+		e->cont[ax] = false;
+		e->target[ax] = -1;
+		e->cfg.max[ax] = max[ax];
+		if (e->be->set_range)
+			e->be->set_range(ax, max[ax]);
+	}
+}
+
 /* raw target, no calibration check */
 static int axis_goto_raw(struct engine *e, int ax, int traw, int speed)
 {
