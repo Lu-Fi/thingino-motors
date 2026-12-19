@@ -52,6 +52,9 @@ struct motor_backend {
 	const char *name;
 	unsigned caps;
 	int min_move; /* shorter moves are accepted and ignored */
+	/* optional, after open(): the steps/s the hardware takes
+	 * (default MOTOR_SPEED_MIN..MOTOR_SPEED_MAX) */
+	void (*speed_range)(int *lo, int *hi);
 	int (*open)(const struct motor_cfg *cfg);
 	void (*close)(void);
 	/* start a relative move, return at once; 0 or -errno */

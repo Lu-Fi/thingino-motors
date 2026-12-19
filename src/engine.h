@@ -33,6 +33,8 @@ struct engine {
 	long lease_deadline;
 	struct motor_status last;
 	const char *err;
+	char errbuf[48];
+	int speed_lo, speed_hi; /* what the backend takes */
 };
 
 /* The backend must already be open. */

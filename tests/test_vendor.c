@@ -20,6 +20,9 @@ static struct {
 	long moved; /* steps the head really drove */
 	int resets;
 	int running; /* STATUS reads that still say running (the timer tick lag) */
+	int speeds[8]; /* MOTOR_SPEED values seen */
+	int nspeeds;
+	bool pp; /* behave like motors-pp: 1..2000 steps/s */
 } k;
 
 static int fake_open(const char *p, int fl, ...)
@@ -99,8 +102,10 @@ static int fake_ioctl(int fd, unsigned long req, ...)
 		m[3] = k.speed;
 		return 0;
 	}
-	case 0x5: /* SPEED: motor.c motor_speed() keeps 100..900 only */
-		if (*(int *)arg >= 100 && *(int *)arg <= 900)
+	case 0x5: /* SPEED: motor.c keeps 100..900 only, motors-pp 1..2000 */
+		if (k.nspeeds < 8)
+			k.speeds[k.nspeeds++] = *(int *)arg;
+		if (*(int *)arg >= (k.pp ? 1 : 100) && *(int *)arg <= (k.pp ? 2000 : 900))
 			k.speed = *(int *)arg;
 		return 0;
 	default: /* no MOTOR_SPEED_AXIS in the SDK driver */
@@ -268,6 +273,53 @@ static void test_anchor_mode_unchanged(void)
 	backend_vendor.close();
 }
 
+/* one kernel speed: only the moving axis picks it */
+static void test_single_speed(void)
+{
+	struct motor_cfg c;
+
+	cfg_t41(&c, true);
+	memset(&k, 0, sizeof(k));
+	k.x = 1000;
+	k.y = 500;
+	CHECK(backend_vendor.open(&c) == 0, "open");
+	{
+		int lo, hi;
+
+		backend_vendor.speed_range(&lo, &hi);
+		CHECK(lo == 100 && hi == 900, "motor.c takes 100..900 (%d..%d)", lo, hi);
+	}
+	k.nspeeds = 0;
+	backend_vendor.move(AX_PAN, 10, 300);
+	backend_vendor.poll();
+	backend_vendor.move(AX_TILT, 10, 900);
+	backend_vendor.poll();
+	CHECK(k.nspeeds == 2 && k.speeds[0] == 300 && k.speeds[1] == 900,
+	      "tilt-only move runs at the tilt speed (%d, %d)", k.speeds[0], k.speeds[1]);
+	backend_vendor.move(AX_PAN, 10, 300);
+	backend_vendor.move(AX_TILT, 10, 900);
+	backend_vendor.poll();
+	CHECK(k.nspeeds == 3 && k.speeds[2] == 300, "both axes share the slower speed");
+	backend_vendor.close();
+}
+
+/* motors-pp takes 1..2000: the probe finds it, and the old speed comes back */
+static void test_speed_probe_pp(void)
+{
+	struct motor_cfg c;
+	int lo, hi;
+
+	cfg_t41(&c, true);
+	memset(&k, 0, sizeof(k));
+	k.pp = true;
+	k.speed = 600;
+	CHECK(backend_vendor.open(&c) == 0, "open");
+	backend_vendor.speed_range(&lo, &hi);
+	CHECK(lo == 1 && hi == 2000, "motors-pp 1..2000 (%d..%d)", lo, hi);
+	CHECK(k.speed == 600, "speed restored (%d)", k.speed);
+	backend_vendor.close();
+}
+
 int main(void)
 {
 	openlog("test_vendor", LOG_PERROR, LOG_USER);
@@ -275,6 +327,8 @@ int main(void)
 	test_rebase_waits_for_idle();
 	test_close_keeps_due_rebase();
 	test_anchor_mode_unchanged();
+	test_single_speed();
+	test_speed_probe_pp();
 	if (fails)
 		printf("vendor: %d failed\n", fails);
 	else

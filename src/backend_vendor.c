@@ -87,6 +87,37 @@ static int cnt(struct motor_message *m, int axis)
 	return axis == AX_PAN ? m->x : m->y;
 }
 
+/*
+ * The drivers behind /dev/motor take different speeds and ignore others
+ * without an error: motor/ and ms419xx/ 100..900, motors-pp/ 1..2000
+ * (MOTOR_MIN_SPEED / MOTOR_MAX_SPEED in their motor.h). All report the
+ * speed they run in MOTOR_GET_STATUS, so ask for 901 and read it back.
+ */
+static int spd_lo = 100, spd_hi = 900;
+
+static void probe_speed_range(void)
+{
+	struct motor_message m;
+	int old, v = 901;
+
+	if (status(&m))
+		return;
+	old = m.speed;
+	ioctl(fd, IOC_SPEED, &v);
+	if (status(&m) == 0 && m.speed == 901) {
+		spd_lo = 1;
+		spd_hi = 2000;
+	}
+	if (old > 0)
+		ioctl(fd, IOC_SPEED, &old);
+}
+
+static void v_speed_range(int *lo, int *hi)
+{
+	*lo = spd_lo;
+	*hi = spd_hi;
+}
+
 static int v_open(const struct motor_cfg *c)
 {
 	struct motor_message m;
@@ -104,6 +135,9 @@ static int v_open(const struct motor_cfg *c)
 	shared = c->gpio_switch >= 0;
 	if (status(&m))
 		return -EIO;
+	spd_lo = 100;
+	spd_hi = 900;
+	probe_speed_range();
 	memset(va, 0, sizeof(va));
 	want_set[AX_PAN] = want_set[AX_TILT] = false;
 	rebase_due = false;
@@ -161,7 +195,11 @@ static void flush(void)
 	sp.x = va[AX_PAN].speed;
 	sp.y = va[AX_TILT].speed;
 	if (ioctl(fd, IOC_SPEED_AXIS, &sp) && (errno == EINVAL || errno == ENOTTY || errno == ENOSYS)) {
-		int slow = sp.x < sp.y ? sp.x : sp.y;
+		/*
+		 * One timer drives both axes: an axis that does not move must
+		 * not slow the other; two moving axes share the slower speed.
+		 */
+		int slow = !n[AX_TILT] ? sp.x : !n[AX_PAN] ? sp.y : sp.x < sp.y ? sp.x : sp.y;
 
 		ioctl(fd, IOC_SPEED, &slow);
 	}
@@ -378,6 +416,7 @@ const struct motor_backend backend_vendor = {
 	.name = "vendor",
 	.caps = MOTOR_CAP_SPEED | MOTOR_CAP_POSITION | MOTOR_CAP_HOMING | MOTOR_CAP_IRCUT,
 	.min_move = 1,
+	.speed_range = v_speed_range,
 	.open = v_open,
 	.close = v_close,
 	.move = v_move,

@@ -111,6 +111,13 @@ protocol, presets and web UI do not change for a new chip.
 `motors reload` applies the step range, speeds, inversion and the home preset
 (a move that runs while the range changes is stopped).
 
+Speeds are clamped to what the backend runs: 1..2000 steps/s by default. The
+vendor backend asks its `/dev/motor` driver at start: the SDK `motor` and
+`ms419xx` drivers take 100..900, `motors-pp` 1..2000 (MOTOR_MIN_SPEED /
+MOTOR_MAX_SPEED in their motor.h; other values are ignored without an error).
+These drivers have one step timer for both axes: a move of one axis runs at
+that axis' speed, a move of both axes at the slower one.
+
 ## Tests
 
 `make test` runs the engine against a fake backend and the protocol parser;

@@ -74,6 +74,8 @@ static int range_seen[NAXES];
 static void f_set_range(int a, int max) { range_seen[a] = max; }
 static int f_busy(int a) { return fa[a].active; }
 
+static int fb_lo, fb_hi;
+static void f_speed_range(int *lo, int *hi) { *lo = fb_lo; *hi = fb_hi; }
 static struct motor_backend fb = {
 	.name = "fake", .caps = MOTOR_CAP_SPEED | MOTOR_CAP_POSITION | MOTOR_CAP_HOMING,
 	.min_move = 1, .open = f_open, .close = f_close, .move = f_move, .stop = f_stop,
@@ -172,6 +174,18 @@ static void test_speed_limit(void)
 	CHECK(engine_goto(&e, true, 100, false, 0, 0) == 0);
 	CHECK(fa[AX_PAN].speed == 100);
 	CHECK(engine_set_speed(&e, -1, 0) < 0);
+	/* a backend with a narrower range: limits and status follow it */
+	fb_lo = 100;
+	fb_hi = 400;
+	fb.speed_range = f_speed_range;
+	setup(false, false);
+	CHECK(engine_goto(&e, true, 900, false, 0, 0) == 0);
+	CHECK(fa[AX_PAN].speed == 400);
+	CHECK(engine_goto(&e, true, 100, false, 0, 20) == 0);
+	CHECK(fa[AX_PAN].speed == 100);
+	CHECK(engine_set_speed(&e, AX_PAN, 50) < 0 && strstr(e.err, "100..400"));
+	CHECK(engine_set_speed(&e, AX_PAN, 500) < 0);
+	fb.speed_range = NULL;
 }
 
 static void test_stop(void)

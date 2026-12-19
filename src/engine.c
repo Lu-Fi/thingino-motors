@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -23,11 +24,22 @@ static int raw_pos(struct engine *e, int ax)
 	return clampi(p, 0, e->cfg.max[ax]);
 }
 
+/* the range the backend's hardware really runs */
+static int be_min(const struct engine *e)
+{
+	return e->speed_lo;
+}
+
+static int be_max(const struct engine *e)
+{
+	return e->speed_hi;
+}
+
 static int axis_limit(const struct engine *e, int ax)
 {
 	int lim = e->cfg.speed[ax] > 0 ? e->cfg.speed[ax] : MOTOR_SPEED_DEFAULT;
 
-	return clampi(lim, MOTOR_SPEED_MIN, MOTOR_SPEED_MAX);
+	return clampi(lim, be_min(e), be_max(e));
 }
 
 /* req > 0 is a request in steps/s, never above the axis limit */
@@ -37,7 +49,7 @@ static int eff_speed(const struct engine *e, int ax, int req)
 
 	if (req <= 0)
 		req = e->speed_ov[ax] > 0 ? e->speed_ov[ax] : lim;
-	return clampi(req, MOTOR_SPEED_MIN, lim);
+	return clampi(req, be_min(e), lim);
 }
 
 static int fail(struct engine *e, int err, const char *msg)
@@ -55,6 +67,10 @@ void engine_init(struct engine *e, const struct motor_backend *be,
 	e->inv[AX_PAN] = inv_x;
 	e->inv[AX_TILT] = inv_y;
 	e->target[AX_PAN] = e->target[AX_TILT] = -1;
+	e->speed_lo = MOTOR_SPEED_MIN;
+	e->speed_hi = MOTOR_SPEED_MAX;
+	if (be->speed_range)
+		be->speed_range(&e->speed_lo, &e->speed_hi);
 	engine_status(e, &e->last);
 }
 
@@ -277,8 +293,10 @@ int engine_set_speed(struct engine *e, int axis, int speed)
 {
 	int ax;
 
-	if (speed < MOTOR_SPEED_MIN || speed > MOTOR_SPEED_MAX)
-		return fail(e, EINVAL, "speed out of range");
+	if (speed < be_min(e) || speed > be_max(e)) {
+		snprintf(e->errbuf, sizeof(e->errbuf), "speed out of range (%d..%d)", be_min(e), be_max(e));
+		return fail(e, EINVAL, e->errbuf);
+	}
 	for (ax = 0; ax < NAXES; ax++)
 		if (axis < 0 || axis == ax)
 			e->speed_ov[ax] = speed;
